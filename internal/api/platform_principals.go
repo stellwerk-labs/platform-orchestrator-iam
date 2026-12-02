@@ -21,13 +21,6 @@ import (
 
 const serviceUsersMayNotIssuePlatformTokens = "service users may not issue static platform tokens"
 
-// DeploymentAdmissionPrincipalID is the platform principal that IAM provisions
-// from DEPLOYMENT_ADMISSION_TOKEN_FILE: the identity Core names in
-// DEPLOYMENT_ADMISSION_IDENTITY. It carries the service user sub-variant and a
-// zero UUIDv7 timestamp, so NewServiceUserTokenId, which every API create
-// uses, never generates it.
-var DeploymentAdmissionPrincipalID = uuid.MustParse("00000000-0000-7200-8000-000000000001")
-
 const (
 	deploymentAdmissionTokenFileSetting       = "DEPLOYMENT_ADMISSION_TOKEN_FILE"
 	deploymentAdmissionPrincipalIsProvisioned = "the deployment admission principal is provisioned from " +
@@ -76,30 +69,27 @@ func toAPIPlatformPrincipalWithToken(principal model.PlatformPrincipal, token st
 	}
 }
 
-// ProvisionDeploymentAdmissionPrincipal makes the token in
-// DeploymentAdmissionTokenFile the only token of DeploymentAdmissionPrincipalID,
-// creating or adopting the principal. Without a file it does nothing. IAM
-// calls it once at start; rotating the token means changing the file and
-// restarting IAM.
-func (s *Server) ProvisionDeploymentAdmissionPrincipal(ctx context.Context) error {
-	if s.DeploymentAdmissionTokenFile == "" {
-		return nil
-	}
-	hash, err := readDeploymentAdmissionToken(s.DeploymentAdmissionTokenFile)
+// ProvisionDeploymentAdmissionPrincipal makes the token in tokenFile the only
+// token of model.DeploymentAdmissionPrincipalID, creating or adopting the
+// principal. IAM calls it once at start when DEPLOYMENT_ADMISSION_TOKEN_FILE
+// is set; rotating the token means changing the file and restarting IAM.
+func ProvisionDeploymentAdmissionPrincipal(ctx context.Context, db model.Databaser, logger *zap.Logger, tokenFile string) error {
+	hash, err := readDeploymentAdmissionToken(tokenFile)
 	if err != nil {
 		return fmt.Errorf("%s: %w", deploymentAdmissionTokenFileSetting, err)
 	}
 	operator, expiry := userid.InternalSystemUuid, deploymentAdmissionTokenExpiry
 	principal := model.PlatformPrincipal{
-		ID: DeploymentAdmissionPrincipalID, DisplayName: "Deployment admission",
+		ID: model.DeploymentAdmissionPrincipalID, DisplayName: "Deployment admission",
 		GeneratedAt: time.Now().UTC(), GeneratedBy: operator,
 		CurrentTokenExpiresAt: &expiry, CurrentTokenSha256Hash: hash[:],
 	}
-	outcome, err := model.ProvisionPlatformPrincipal(ctx, s.Database, principal)
+	outcome, err := model.ProvisionPlatformPrincipal(ctx, db, principal)
 	if err != nil {
 		return fmt.Errorf("%s: %w", deploymentAdmissionTokenFileSetting, err)
 	}
-	logger := s.platformPrincipalLogger(ctx, principal.ID, operator).With(zap.String("source", deploymentAdmissionTokenFileSetting))
+	logger = logger.With(zap.Stringer("platform_principal_id", principal.ID), zap.Stringer("operator", operator),
+		zap.String("source", deploymentAdmissionTokenFileSetting))
 	switch outcome {
 	case model.ProvisionCreated:
 		logger.Info("created static-token platform principal",
@@ -138,7 +128,7 @@ func readDeploymentAdmissionToken(file string) ([32]byte, error) {
 // provisionedFromFile reports whether principal is the deployment admission
 // principal this IAM provisions from its file, which the API must not change.
 func (s *Server) provisionedFromFile(principal uuid.UUID) bool {
-	return s.DeploymentAdmissionTokenFile != "" && principal == DeploymentAdmissionPrincipalID
+	return s.DeploymentAdmissionProvisioned && principal == model.DeploymentAdmissionPrincipalID
 }
 
 func (s *Server) ListPlatformPrincipals(ctx context.Context, _ ListPlatformPrincipalsRequestObject) (ListPlatformPrincipalsResponseObject, error) {

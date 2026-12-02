@@ -282,15 +282,16 @@ func writeAdmissionTokenFile(t *testing.T, content string) string {
 // DEPLOYMENT_ADMISSION_TOKEN_FILE.
 func (f *workloadFixture) provisionAdmission(t *testing.T, content string) error {
 	t.Helper()
-	f.server.DeploymentAdmissionTokenFile = writeAdmissionTokenFile(t, content)
-	return f.server.ProvisionDeploymentAdmissionPrincipal(f.ctx)
+	err := ProvisionDeploymentAdmissionPrincipal(f.ctx, f.server.Database, f.server.Logger, writeAdmissionTokenFile(t, content))
+	f.server.DeploymentAdmissionProvisioned = err == nil
+	return err
 }
 
 // admissionPrincipal reads the principal as Core does before it admits.
 func (f *workloadFixture) admissionPrincipal(t *testing.T) PlatformPrincipal {
 	t.Helper()
 	response, err := f.server.GetPlatformPrincipal(f.as(userid.InternalSystemUuid),
-		GetPlatformPrincipalRequestObject{PrincipalId: DeploymentAdmissionPrincipalID})
+		GetPlatformPrincipalRequestObject{PrincipalId: model.DeploymentAdmissionPrincipalID})
 	require.NoError(t, err)
 	principal, ok := response.(GetPlatformPrincipal200JSONResponse)
 	require.True(t, ok, "unexpected answer %#v", response)
@@ -307,7 +308,7 @@ func TestProvisionedAdmissionPrincipalAuthenticatesThroughTheGatewayCheck(t *tes
 
 	subject, ok := f.authenticate(t, token)
 	require.True(t, ok)
-	require.Equal(t, DeploymentAdmissionPrincipalID, subject)
+	require.Equal(t, model.DeploymentAdmissionPrincipalID, subject)
 	principal := f.admissionPrincipal(t)
 	require.Equal(t, PlatformPrincipalCredentialStaticToken, principal.Credential)
 	require.Equal(t, userid.InternalSystemUuid, principal.GeneratedBy)
@@ -330,17 +331,25 @@ func TestProvisionedAdmissionPrincipalRejectsAnyOtherToken(t *testing.T) {
 	require.False(t, ok, "the payload without its prefix is a session token")
 }
 
-// Without the setting IAM reads nothing, creates nothing, and the API treats
-// the reserved UUID like any other.
-func TestUnsetAdmissionTokenFileCreatesNothing(t *testing.T) {
+// Restarted without the setting, IAM leaves the principal to the API, which
+// retires it: regenerate replaces the file's token and delete stops it.
+func TestUnsetAdmissionTokenFileLeavesThePrincipalToTheAPI(t *testing.T) {
 	f := newWorkloadFixture(t)
-	require.NoError(t, f.server.ProvisionDeploymentAdmissionPrincipal(f.ctx))
-	require.Zero(t, f.platformPrincipalCount(t))
+	operator := f.platformOperator(t)
+	token := chartAdmissionToken(t)
+	require.NoError(t, f.provisionAdmission(t, token))
+	f.server.DeploymentAdmissionProvisioned = false
 
-	deleted, err := f.server.DeletePlatformPrincipal(f.as(f.platformOperator(t)),
-		DeletePlatformPrincipalRequestObject{PrincipalId: DeploymentAdmissionPrincipalID})
+	regenerated, ok := f.regeneratePlatformPrincipal(t, operator, model.DeploymentAdmissionPrincipalID).(RegeneratePlatformPrincipal200JSONResponse)
+	require.True(t, ok)
+	_, ok = f.authenticate(t, token)
+	require.False(t, ok, "the file's token stops")
+	deleted, err := f.server.DeletePlatformPrincipal(f.as(operator),
+		DeletePlatformPrincipalRequestObject{PrincipalId: model.DeploymentAdmissionPrincipalID})
 	require.NoError(t, err)
-	require.IsType(t, DeletePlatformPrincipal404JSONResponse{}, deleted)
+	require.IsType(t, DeletePlatformPrincipal204Response{}, deleted)
+	_, ok = f.authenticate(t, regenerated.Token)
+	require.False(t, ok, "the regenerated token stops")
 }
 
 // A token another service user already holds, such as the Data Plane's
@@ -371,9 +380,9 @@ func TestAdmissionTokenFileReplacementInvalidatesTheOldToken(t *testing.T) {
 	require.False(t, ok)
 	subject, ok := f.authenticate(t, replacement)
 	require.True(t, ok)
-	require.Equal(t, DeploymentAdmissionPrincipalID, subject)
+	require.Equal(t, model.DeploymentAdmissionPrincipalID, subject)
 	requireAudited(t, logs, "regenerated platform principal token", userid.InternalSystemUuid, map[string]string{
-		"platform_principal_id": DeploymentAdmissionPrincipalID.String(), "source": deploymentAdmissionTokenFileSetting,
+		"platform_principal_id": model.DeploymentAdmissionPrincipalID.String(), "source": deploymentAdmissionTokenFileSetting,
 	})
 	require.Equal(t, 1, f.platformPrincipalCount(t))
 }
@@ -400,8 +409,8 @@ func TestWeakAdmissionTokenRefusesStart(t *testing.T) {
 			require.ErrorContains(t, err, "must hold one token: SU- followed by padded base64url of at least 33 bytes (44 characters)")
 		})
 	}
-	f.server.DeploymentAdmissionTokenFile = filepath.Join(t.TempDir(), "missing")
-	require.ErrorIs(t, f.server.ProvisionDeploymentAdmissionPrincipal(f.ctx), os.ErrNotExist)
+	missing := filepath.Join(t.TempDir(), "missing")
+	require.ErrorIs(t, ProvisionDeploymentAdmissionPrincipal(f.ctx, f.server.Database, f.server.Logger, missing), os.ErrNotExist)
 	require.Zero(t, f.platformPrincipalCount(t))
 }
 
@@ -413,18 +422,18 @@ func TestProvisionedAdmissionPrincipalRefusesRegenerateAndDelete(t *testing.T) {
 	token := chartAdmissionToken(t)
 	require.NoError(t, f.provisionAdmission(t, token))
 
-	_, err := f.server.DeletePlatformPrincipal(f.as(f.admin), DeletePlatformPrincipalRequestObject{PrincipalId: DeploymentAdmissionPrincipalID})
+	_, err := f.server.DeletePlatformPrincipal(f.as(f.admin), DeletePlatformPrincipalRequestObject{PrincipalId: model.DeploymentAdmissionPrincipalID})
 	requireForbidden(t, err, "the permission check comes first")
 	conflict := Generate409Response(deploymentAdmissionPrincipalIsProvisioned)
 	require.Equal(t, RegeneratePlatformPrincipal409JSONResponse{conflict},
-		f.regeneratePlatformPrincipal(t, operator, DeploymentAdmissionPrincipalID))
+		f.regeneratePlatformPrincipal(t, operator, model.DeploymentAdmissionPrincipalID))
 	deleted, err := f.server.DeletePlatformPrincipal(f.as(operator),
-		DeletePlatformPrincipalRequestObject{PrincipalId: DeploymentAdmissionPrincipalID})
+		DeletePlatformPrincipalRequestObject{PrincipalId: model.DeploymentAdmissionPrincipalID})
 	require.NoError(t, err)
 	require.Equal(t, DeletePlatformPrincipal409JSONResponse{conflict}, deleted)
 	subject, ok := f.authenticate(t, token)
 	require.True(t, ok)
-	require.Equal(t, DeploymentAdmissionPrincipalID, subject)
+	require.Equal(t, model.DeploymentAdmissionPrincipalID, subject)
 }
 
 // A static-token platform principal that already holds the reserved UUID,
@@ -434,7 +443,7 @@ func TestAdmissionTokenFileAdoptsAnExistingStaticTokenPrincipal(t *testing.T) {
 	f := newWorkloadFixture(t)
 	apiToken := newStaticToken(365)
 	_, err := f.server.Database.CreatePlatformPrincipal(f.ctx, nil, model.PlatformPrincipal{
-		ID: DeploymentAdmissionPrincipalID, DisplayName: "Data Plane admission checker",
+		ID: model.DeploymentAdmissionPrincipalID, DisplayName: "Data Plane admission checker",
 		GeneratedAt: apiToken.generatedAt, GeneratedBy: f.platformOperator(t),
 		CurrentTokenExpiresAt: &apiToken.expiresAt, CurrentTokenSha256Hash: apiToken.sha256Hash,
 	})
@@ -446,7 +455,7 @@ func TestAdmissionTokenFileAdoptsAnExistingStaticTokenPrincipal(t *testing.T) {
 	require.False(t, ok)
 	subject, ok := f.authenticate(t, token)
 	require.True(t, ok)
-	require.Equal(t, DeploymentAdmissionPrincipalID, subject)
+	require.Equal(t, model.DeploymentAdmissionPrincipalID, subject)
 	adopted := f.admissionPrincipal(t)
 	require.Equal(t, "Deployment admission", adopted.DisplayName)
 	require.Equal(t, userid.InternalSystemUuid, adopted.GeneratedBy)
@@ -463,7 +472,7 @@ func TestAdmissionTokenFileRefusesAnyOtherServiceUserWithTheUUID(t *testing.T) {
 		_, err := f.raw.ExecContext(f.ctx, `INSERT INTO service_user_tokens
 			(id, org_id, display_name, generated_at, generated_by, current_token_expires_at, current_token_sha256_hash)
 			VALUES ($1, $2, 'Organization robot', $3, $4, $5, $6)`,
-			DeploymentAdmissionPrincipalID, workloadOrg, existing.generatedAt, userid.InternalSystemUuid, existing.expiresAt, existing.sha256Hash)
+			model.DeploymentAdmissionPrincipalID, workloadOrg, existing.generatedAt, userid.InternalSystemUuid, existing.expiresAt, existing.sha256Hash)
 		require.NoError(t, err)
 		token := chartAdmissionToken(t)
 		require.ErrorContains(t, f.provisionAdmission(t, token), "is not a static-token platform principal")
@@ -472,12 +481,12 @@ func TestAdmissionTokenFileRefusesAnyOtherServiceUserWithTheUUID(t *testing.T) {
 		require.False(t, ok)
 		subject, ok := f.authenticate(t, existing.value)
 		require.True(t, ok, "its own token still authenticates")
-		require.Equal(t, DeploymentAdmissionPrincipalID, subject)
+		require.Equal(t, model.DeploymentAdmissionPrincipalID, subject)
 	})
 	t.Run("plugin workload principal", func(t *testing.T) {
 		f := newWorkloadFixture(t)
 		_, err := f.server.Database.CreatePlatformPrincipal(f.ctx, nil, model.PlatformPrincipal{
-			ID: DeploymentAdmissionPrincipalID, DisplayName: "progressive-rollouts", GeneratedAt: time.Now().UTC(), GeneratedBy: f.operator,
+			ID: model.DeploymentAdmissionPrincipalID, DisplayName: "progressive-rollouts", GeneratedAt: time.Now().UTC(), GeneratedBy: f.operator,
 		})
 		require.NoError(t, err)
 		token := chartAdmissionToken(t)
@@ -508,8 +517,7 @@ func TestConcurrentAdmissionProvisioningConverges(t *testing.T) {
 		errs := make(chan error, replicas)
 		var started sync.WaitGroup
 		for range replicas {
-			replica := &Server{Database: f.server.Database, Logger: f.server.Logger, DeploymentAdmissionTokenFile: file}
-			started.Go(func() { errs <- replica.ProvisionDeploymentAdmissionPrincipal(f.ctx) })
+			started.Go(func() { errs <- ProvisionDeploymentAdmissionPrincipal(f.ctx, f.server.Database, f.server.Logger, file) })
 		}
 		require.Eventually(t, func() bool {
 			var waiting int
@@ -523,7 +531,7 @@ func TestConcurrentAdmissionProvisioningConverges(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	audited := map[string]string{"platform_principal_id": DeploymentAdmissionPrincipalID.String()}
+	audited := map[string]string{"platform_principal_id": model.DeploymentAdmissionPrincipalID.String()}
 
 	startReplicas(chartAdmissionToken(t))
 	requireAudited(t, logs, "created static-token platform principal", userid.InternalSystemUuid, audited)
@@ -556,7 +564,7 @@ func TestAdmissionTokenNeverReachesLogsErrorsOrStorage(t *testing.T) {
 	}
 	var stored string
 	require.NoError(t, f.raw.QueryRowContext(f.ctx, `SELECT row_to_json(sut)::text FROM service_user_tokens sut WHERE id = $1`,
-		DeploymentAdmissionPrincipalID).Scan(&stored))
+		model.DeploymentAdmissionPrincipalID).Scan(&stored))
 	texts = append(texts, stored)
 	require.NotEmpty(t, logs.All())
 	for _, entry := range logs.All() {

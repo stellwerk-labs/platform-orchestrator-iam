@@ -141,6 +141,13 @@ func (d *databaser) RegeneratePlatformPrincipalToken(ctx context.Context, option
 	return d.GetPlatformPrincipal(ctx, tx, principal.ID)
 }
 
+// DeploymentAdmissionPrincipalID is the platform principal that IAM provisions
+// from DEPLOYMENT_ADMISSION_TOKEN_FILE: the identity Core names in
+// DEPLOYMENT_ADMISSION_IDENTITY. It carries the service user sub-variant and a
+// zero UUIDv7 timestamp, so userid.NewServiceUserTokenId, which every API
+// create uses, never generates it.
+var DeploymentAdmissionPrincipalID = uuid.MustParse("00000000-0000-7200-8000-000000000001")
+
 // ProvisionOutcome says what ProvisionPlatformPrincipal changed.
 type ProvisionOutcome string
 

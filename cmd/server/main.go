@@ -313,8 +313,6 @@ func runEchoServer(cfg *config.Configuration, deps *sharedDependencies) Runnable
 		SsoStateSecret:            cfg.SsoStateSecret,
 		CpClient:                  deps.CpClient,
 		Authorizer:                deps.Authorizer,
-
-		DeploymentAdmissionTokenFile: cfg.DeploymentAdmissionTokenFile,
 	}
 	policyReloader, ok := deps.Authorizer.(authorization.PolicyReloader)
 	if !ok {
@@ -338,8 +336,11 @@ func runEchoServer(cfg *config.Configuration, deps *sharedDependencies) Runnable
 		server.SuperUserTokenHash = h[:]
 		zap.L().Info("Super user token configured")
 	}
-	if err := server.ProvisionDeploymentAdmissionPrincipal(context.Background()); err != nil {
-		zap.L().Fatal("failed to provision the deployment admission principal", zap.Error(err))
+	if cfg.DeploymentAdmissionTokenFile != "" {
+		if err := api.ProvisionDeploymentAdmissionPrincipal(context.Background(), deps.DB, zap.L(), cfg.DeploymentAdmissionTokenFile); err != nil {
+			zap.L().Fatal("failed to provision the deployment admission principal", zap.Error(err))
+		}
+		server.DeploymentAdmissionProvisioned = true
 	}
 
 	// Create Echo server
