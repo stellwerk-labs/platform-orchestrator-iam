@@ -152,3 +152,22 @@ See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidan
   sharper tests); outcomes and rejections in DECISIONS.md.
 - Not done here: Core chart wiring, release notes for the next RC, a compose
   e2e for the start-up call. Local signed commits only; no push.
+
+## 2026-12-02: Deployment admission principal, security review round
+
+- Structure: aeca694 (staging mistake, only the test move) and 9adaa63
+  (provisioning as a function `main` calls, server boolean for the 409
+  guard, reserved UUID in `internal/model`). Behaviour: b781ae8 (UUID refused
+  in every platform permission list, explicit READ COMMITTED, 16 KiB file
+  bound, 30 s start-up bound, corrected docstring). Docs and logs in the
+  following commit. Rationale in DECISIONS.md, learnings in LEARNINGS.md.
+- New tests: HTTP read with the published client, expiry in UTC+14, 33/32
+  byte boundary, 16 KiB boundary, held lock, retire path, permission-list
+  refusal; the leak test now searches 16-character windows of the payload and
+  of the raw bytes, raw and in hex. 23 compiling mutations, all killed; the
+  explicit isolation shown under a REPEATABLE READ database default.
+- Checks: `make generate` and `go mod tidy` without drift, `go vet ./...`,
+  golangci-lint v2.11.4 (0 issues), all unit tests, full
+  `-tags integration ./internal/api ./internal/model` on PostgreSQL 17, and a
+  real-binary smoke run (no principal without the setting, refusal of the UUID
+  as binding writer, provisioning, 409, restart, bare-token refusal).

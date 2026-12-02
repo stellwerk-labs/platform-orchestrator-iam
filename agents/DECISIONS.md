@@ -57,10 +57,14 @@ that IAM publishes.
 
 - Setting `DEPLOYMENT_ADMISSION_TOKEN_FILE`, optional. Unset: IAM reads nothing,
   writes nothing and the API behaves as before. Set: at start, before serving,
-  IAM ensures the platform principal `00000000-0000-7200-8000-000000000001`
-  (`api.DeploymentAdmissionPrincipalID`, display name `Deployment admission`)
-  exists as a static-token platform principal whose only token is the file's.
-  Any failure stops IAM.
+  `main` calls `api.ProvisionDeploymentAdmissionPrincipal`, which ensures the
+  platform principal `00000000-0000-7200-8000-000000000001`
+  (`model.DeploymentAdmissionPrincipalID`, display name `Deployment
+  admission`) exists as a static-token platform principal whose only token is
+  the file's, and then sets the server's `DeploymentAdmissionProvisioned`
+  boolean for the 409 guard. Provisioning is bounded to 30 s, so a held lock
+  ends start-up with an error naming the wait. Any failure stops IAM, and
+  with it every login.
 - The UUID is a service user ID (sub-variant 2, `userid.IsServiceUser`, which
   Core's `ServiceIdentity` requires) with a zero UUIDv7 timestamp, so
   `NewServiceUserTokenId`, which every API create uses, never generates it.
@@ -74,8 +78,10 @@ that IAM publishes.
   accepts as a service user token: `SU-` followed by canonical padded base64url
   (re-encoding the decoded bytes reproduces it; this rejects interior
   whitespace, line breaks Go's decoder would skip and non-zero trailing bits).
-  It must encode at least 33 bytes, the entropy of API-issued tokens
-  (`ServiceUserTokenEntropyBytes`). Empty, short or malformed input stops IAM
+  It must encode at least 33 bytes, the length of API-issued tokens
+  (`ServiceUserTokenEntropyBytes`); IAM cannot check randomness, so the docs
+  require a cryptographically secure source. IAM reads at most 16 KiB, the
+  Data Plane's bound for the same file. Empty, short or malformed input stops IAM
   with an error naming the setting and the rule, never the token. So does a
   token another service user already holds (the likely mistake: copying the
   Data Plane's earlier API-issued token): `current_token_sha256_hash` is not
@@ -121,14 +127,22 @@ that IAM publishes.
   unsetting does not revoke the token, so delete it through the API to retire
   it.
 - Minimum privilege: no organization, no role (the schema forbids roles for
-  platform principals), no binding, no platform permission. The Data Plane's
-  `bootstrap-admission.py` grants nothing either; Core authorizes admission by
-  identity alone.
+  platform principals), no binding, no platform permission: naming the UUID
+  in any platform permission list stops IAM at configuration load. The Data
+  Plane's `bootstrap-admission.py` grants nothing either; Core authorizes
+  admission by identity alone. The UUID lives in `internal/model`, beside the
+  platform principal type, so `internal/config` can use it without an import
+  cycle. Not in `shared/userid`: the root module pins a published `shared`
+  version, so a new constant there compiles only after `shared` is pushed,
+  tagged and re-pinned, and Core (pinned to `shared` v1.4.0) reads the UUID
+  from its configuration anyway.
 - Replicas: one transaction: the duplicate-token check, `INSERT ... ON CONFLICT
   (id) DO NOTHING`, an `UPDATE` only when the hash or expiry differ, then a
-  kind check. Row locks
-  and READ COMMITTED re-evaluation let concurrent starts converge: one replica
-  creates or replaces, the others find the row current. Replicas reading
+  kind check, at READ COMMITTED set explicitly. Row locks and READ COMMITTED
+  re-evaluation let concurrent starts converge: one replica creates or
+  replaces, the others find the row current. Inheriting a REPEATABLE READ
+  database default instead fails with `could not serialize access due to
+  concurrent update` (40001), shown with the concurrency test. Replicas reading
   different files (a half-rolled rotation) end with the last writer; the
   chart's rollout makes them agree.
 - Audit: provisioning records like an API change: the log messages `created
@@ -144,10 +158,10 @@ that IAM publishes.
   next IAM restart restores the file's token); a single `ON CONFLICT DO UPDATE
   ... RETURNING (xmax = 0)` upsert (less readable; a concurrent delete is
   already refused while the setting is set, and the rare exit restarts into a
-  converged state); a workload-binding check on adoption, refusing the
-  reserved UUID in `PLUGIN_WORKLOAD_BINDING_WRITERS`, and a file size bound
-  (reachable only through direct database writes or operator
-  misconfiguration; left to review).
+  converged state); a workload-binding check on adoption (reachable only
+  through direct database writes). Refusing the reserved UUID in
+  `PLUGIN_WORKLOAD_BINDING_WRITERS` and the file size bound were deferred
+  here and adopted after the security review below.
 - Clean-code review outcomes (fresh review at green): one token rule and one
   error message instead of three branches, since the canonical re-encode
   already implies the prefix and a non-empty token; leak check per error
@@ -156,3 +170,13 @@ that IAM publishes.
   test the reviewer called redundant: the brief requires it, and it alone
   catches a hash computed over part of the token (shared by provisioning and
   the gateway through `classifyToken`).
+- Security review outcomes (independent review of `f51e760..93aedf3`, no
+  confirmed vulnerability): adopted the permission-list refusal, explicit
+  READ COMMITTED, the 16 KiB bound, the 30 s start-up bound, provisioning as
+  a function `main` calls with a server boolean for the guard, the corrected
+  provisioning docstring (no binding check), and the documentation of length
+  versus randomness, the token's sensitivity, the login outage on a
+  provisioning failure, a Secret changed without restarts, and the
+  per-replica guard. The unit test of "unset creates nothing" became a test
+  of the retire path: whether provisioning runs is now `main`'s decision, and
+  CI's compose suite starts IAM without the setting.

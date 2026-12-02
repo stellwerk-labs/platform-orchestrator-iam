@@ -61,3 +61,10 @@ dynamic schemas, examples and imports.
   insert survived such a test 5 of 5 times. Hold the replicas at a table lock
   until `pg_locks` shows every one waiting, then release them; the same
   mutation then fails 5 of 5 times.
+- `git add` with one path that no longer exists (a file just moved with
+  `git mv`) fails the whole command, and the commit that follows holds only
+  what was staged before. Check `git diff --cached --stat` right before every
+  commit, not only `git status`.
+- `INSERT ... ON CONFLICT DO NOTHING` under a REPEATABLE READ default does not
+  wait-then-skip like READ COMMITTED: a replica fails with 40001. Set the
+  isolation a convergence argument depends on explicitly.
