@@ -15,6 +15,9 @@ one, many, or no organizations.
 Native plugin workloads and the Data Plane admission checker authenticate as
 platform principals: service users that belong to no organization and hold no
 role. See [Plugin workload identity and platform principals](docs/plugin-workload-identity.md).
+IAM can provision the Data Plane's Deployment admission principal from a token
+file (`DEPLOYMENT_ADMISSION_TOKEN_FILE`); see
+[the Deployment admission principal from a file](docs/plugin-workload-identity.md#the-deployment-admission-principal-from-a-file).
 
 ## Deployment Pipelines availability (RC)
 

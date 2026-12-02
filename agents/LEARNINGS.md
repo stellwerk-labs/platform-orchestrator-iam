@@ -43,3 +43,21 @@ Put availability guidance at feature entry points and keep operational limits ex
 Customer guidance must avoid internal experiment history and private environment details.
 For generated documentation, preserve notices in the source templates while retaining
 dynamic schemas, examples and imports.
+
+## 2026-12-02: Deployment admission principal from a token file
+
+- The gateway check classifies a bearer token by prefix: only `SU-` reaches
+  service users; anything else is looked up as a session. A token supplied
+  from outside must carry the prefix, and Go's base64 decoder skips CR/LF and
+  accepts non-zero trailing bits, so validate by re-encoding the decoded bytes.
+- `current_token_sha256_hash` is not unique. Any externally supplied token
+  must be checked against other holders, or authentication picks one at
+  random.
+- A "never" timestamp near year 9999 needs headroom: a time zone conversion
+  east of UTC pushes 9999-12-31T23:59:59Z into year 10000, which Go's JSON
+  encoding refuses.
+- Goroutines released together on a fresh `database/sql` pool still run one
+  after another, because each opens its own connection. A racy check-then-
+  insert survived such a test 5 of 5 times. Hold the replicas at a table lock
+  until `pg_locks` shows every one waiting, then release them; the same
+  mutation then fails 5 of 5 times.

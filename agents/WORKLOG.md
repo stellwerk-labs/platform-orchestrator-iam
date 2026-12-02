@@ -128,3 +128,27 @@ runtime, schema, dependency or version changes. Focused documentation checks cov
 text, links, file hashes and applicable generator templates; the full functional
 suite was not rerun because the qualified application code is unchanged.
 See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidance.
+
+## 2026-12-02: Deployment admission principal from a token file
+
+- Built `DEPLOYMENT_ADMISSION_TOKEN_FILE` (commit 840475c): IAM provisions
+  the reserved platform principal `00000000-0000-7200-8000-000000000001` at
+  start with the file's token as its only, non-expiring token; 409 for API
+  regenerate and delete while set; adoption and refusal rules; replicas
+  converge. Design and review outcomes in DECISIONS.md, learnings in
+  LEARNINGS.md. Documented in `docs/plugin-workload-identity.md` and README.
+- Tests: 11 PostgreSQL-backed behaviour tests and 1 unit test. Each was
+  proven to bite with a compiling mutation (17 mutations, all killed). The
+  first concurrency test serialized by accident (racy mutation survived 5/5);
+  the gated version kills it 5/5.
+- Checks: `make generate` and `go mod tidy` without drift, `go vet ./...`,
+  golangci-lint v2.11.4 (0 issues), unit tests of touched packages and the
+  shared SDK, full `-tags integration ./internal/api ./internal/model` against
+  PostgreSQL 17 (the CI compose image). Real-binary smoke run with NATS and
+  PostgreSQL: provisioning, authentication, 409 on delete, restart, and
+  refusal of a bare `randAlphaNum` file.
+- Reviews: a fresh design review (duplicate-token refusal and expiry
+  headroom adopted) and a fresh clean-code review at green (one token rule,
+  sharper tests); outcomes and rejections in DECISIONS.md.
+- Not done here: Core chart wiring, release notes for the next RC, a compose
+  e2e for the start-up call. Local signed commits only; no push.

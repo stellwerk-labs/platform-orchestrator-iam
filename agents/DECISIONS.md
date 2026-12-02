@@ -44,3 +44,115 @@ Mark Deployment Pipelines as an RC feature, separate from the current stable rel
 Preserve direct Apply as the built-in default; publishing a recipe alone changes no default.
 This documentation correction changes no runtime, schema, dependency or RC version
 and does not invalidate the existing functional qualification.
+
+## 2026-12-02: Deployment admission principal from a token file
+
+Context: Core admits Deployments only from the Data Plane's admission identity
+(CP `DEPLOYMENT_ADMISSION_IDENTITY`), a static-token platform principal that
+until now only `POST /platform-principals` could create after IAM runs. A Helm
+chart cannot do that declaratively, and an API token expires (1 to 3660 days),
+which stops every Deployment. The chart will generate one random token into a
+Secret, mount it into IAM and the Data Plane, and configure Core with a UUID
+that IAM publishes.
+
+- Setting `DEPLOYMENT_ADMISSION_TOKEN_FILE`, optional. Unset: IAM reads nothing,
+  writes nothing and the API behaves as before. Set: at start, before serving,
+  IAM ensures the platform principal `00000000-0000-7200-8000-000000000001`
+  (`api.DeploymentAdmissionPrincipalID`, display name `Deployment admission`)
+  exists as a static-token platform principal whose only token is the file's.
+  Any failure stops IAM.
+- The UUID is a service user ID (sub-variant 2, `userid.IsServiceUser`, which
+  Core's `ServiceIdentity` requires) with a zero UUIDv7 timestamp, so
+  `NewServiceUserTokenId`, which every API create uses, never generates it.
+  It is published in `docs/plugin-workload-identity.md`. Not in the shared SDK:
+  the root module pins a published SDK version, Core takes the UUID from
+  configuration, and the chart needs only the literal.
+- Token: the exact bearer string the Data Plane sends. IAM trims surrounding
+  whitespace with `strings.TrimSpace`, as the Data Plane's
+  `LoadServiceBearerToken` does, so both sides agree on the bytes. The rest
+  must be what the gateway check (`InternalAuthenticate`/`classifyToken`)
+  accepts as a service user token: `SU-` followed by canonical padded base64url
+  (re-encoding the decoded bytes reproduces it; this rejects interior
+  whitespace, line breaks Go's decoder would skip and non-zero trailing bits).
+  It must encode at least 33 bytes, the entropy of API-issued tokens
+  (`ServiceUserTokenEntropyBytes`). Empty, short or malformed input stops IAM
+  with an error naming the setting and the rule, never the token. So does a
+  token another service user already holds (the likely mistake: copying the
+  Data Plane's earlier API-issued token): `current_token_sha256_hash` is not
+  unique and the gateway's lookup would pick either principal. The chart
+  must therefore generate `SU-` plus random base64url, for example
+  `printf "SU-%s" (randAlphaNum 64)` (48 bytes); a bare `randAlphaNum 64` is
+  classified as a session token and refused. The hash is computed through
+  `classifyToken`, the gateway's own function, and stored like an API token
+  (SHA-256 of the decoded bytes); the token itself is never stored or logged.
+- Expiry: none in effect. The stored expiry is 9999-01-01T00:00:00Z: in the
+  last year RFC 3339 (and Go's JSON encoding) represents, with headroom so a
+  time zone conversion east of UTC cannot push it into year 10000, which
+  would fail JSON encoding in IAM or Core. The schema check and
+  `HoldsStaticToken` tie a static token to a non-null expiry, and Core reads
+  `credential: static_token`, so a real NULL would need a migration and break
+  Core's check. An expiring admission token is exactly the outage this change
+  removes; the token's lifetime is the Secret's, like `SUPER_USER_TOKEN`.
+  API-issued tokens keep their expiry rules.
+- Rotation: IAM reads the file once at start. Change the Secret, then restart
+  IAM and the Data Plane together (a `subPath` mount never refreshes, so the
+  Data Plane's per-request re-read sees the old bytes until it restarts). A
+  restarted replica replaces the hash; the old token stops on every replica
+  within the authentication cache TTL (60 s), like an API regenerate.
+  Admission fails between the IAM replacement and the Data Plane restart, so
+  the chart rolls both on a Secret checksum. No file watching: it would add a
+  loop, partial-write reads and replica disagreement for no gain under
+  `subPath`.
+- Adoption: an existing static-token platform principal with the UUID is
+  adopted (token, expiry, display name and generation replaced). The API can
+  never create that UUID, so such a row is either an earlier provisioning or
+  one an administrator regenerated while the setting was unset; such a
+  principal holds no organization, role or binding, so its authority is only
+  what Core grants the reserved UUID by configuration (the admission identity,
+  or a plugin installation's `admission_checker_id` if an operator records
+  it there).
+  An organization service user or a workload principal with the UUID stops
+  IAM instead: adopting would hand its roles or binding to the file's holder.
+- API while the setting is set: regenerate and delete of the provisioned
+  principal answer 409 after the permission check (the spec gains a 409 for
+  delete); the file stays the only source of its token. Create cannot reach
+  the UUID, and binding is already refused for a static-token principal.
+  Unset, the principal is an ordinary static-token principal again:
+  unsetting does not revoke the token, so delete it through the API to retire
+  it.
+- Minimum privilege: no organization, no role (the schema forbids roles for
+  platform principals), no binding, no platform permission. The Data Plane's
+  `bootstrap-admission.py` grants nothing either; Core authorizes admission by
+  identity alone.
+- Replicas: one transaction: the duplicate-token check, `INSERT ... ON CONFLICT
+  (id) DO NOTHING`, an `UPDATE` only when the hash or expiry differ, then a
+  kind check. Row locks
+  and READ COMMITTED re-evaluation let concurrent starts converge: one replica
+  creates or replaces, the others find the row current. Replicas reading
+  different files (a half-rolled rotation) end with the last writer; the
+  chart's rollout makes them agree.
+- Audit: provisioning records like an API change: the log messages `created
+  static-token platform principal` and `regenerated platform principal token`
+  with `platform_principal_id`, `operator` = IAM's internal system identity and
+  `source` = `DEPLOYMENT_ADMISSION_TOKEN_FILE`, and the row's `generated_by`
+  and `generated_at`. An unchanged start logs that the principal is current.
+- Review outcomes (fresh design review): adopted the duplicate-token refusal
+  and the expiry headroom above. Not adopted: answering 409 for regenerate of
+  the reserved UUID even when the setting is unset (it would change API
+  behaviour without the setting, and the replica-rollout window it targets
+  stays open for delete anyway; both are deliberate privileged calls and the
+  next IAM restart restores the file's token); a single `ON CONFLICT DO UPDATE
+  ... RETURNING (xmax = 0)` upsert (less readable; a concurrent delete is
+  already refused while the setting is set, and the rare exit restarts into a
+  converged state); a workload-binding check on adoption, refusing the
+  reserved UUID in `PLUGIN_WORKLOAD_BINDING_WRITERS`, and a file size bound
+  (reachable only through direct database writes or operator
+  misconfiguration; left to review).
+- Clean-code review outcomes (fresh review at green): one token rule and one
+  error message instead of three branches, since the canonical re-encode
+  already implies the prefix and a non-empty token; leak check per error
+  input; a test that the 409 comes after the permission check; removed
+  assertions that no mutation of this change can fail. Kept the wrong-token
+  test the reviewer called redundant: the brief requires it, and it alone
+  catches a hash computed over part of the token (shared by provisioning and
+  the gateway through `classifyToken`).
