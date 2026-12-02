@@ -109,6 +109,10 @@ type Configuration struct {
 	// PluginWorkloadStaticTokenAdapter names the transitional adapter version
 	// that keeps static tokens of workload-bound service users usable. Off when empty.
 	PluginWorkloadStaticTokenAdapter string `env:"PLUGIN_WORKLOAD_STATIC_TOKEN_ADAPTER" validate:"omitempty,oneof=v1alpha"`
+	// DeploymentAdmissionTokenFile holds the static token of the deployment
+	// admission principal. When set, IAM provisions that principal at start
+	// with this token as its only one; see docs/plugin-workload-identity.md.
+	DeploymentAdmissionTokenFile string `env:"DEPLOYMENT_ADMISSION_TOKEN_FILE"`
 }
 
 // PlatformPermissionHolders returns the principals holding each platform-level

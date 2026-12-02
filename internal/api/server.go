@@ -68,6 +68,10 @@ type Server struct {
 	PlatformPermissionHolders map[string][]uuid.UUID
 
 	SuperUserTokenHash []byte
+
+	// DeploymentAdmissionTokenFile names the file holding the token of
+	// DeploymentAdmissionPrincipalID; empty, IAM provisions no such principal.
+	DeploymentAdmissionTokenFile string
 }
 
 type PluginCapabilityRegistry interface {
