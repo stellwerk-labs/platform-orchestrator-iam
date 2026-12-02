@@ -160,17 +160,23 @@ const (
 // ProvisionPlatformPrincipal makes principal, a static-token platform
 // principal with a caller-chosen ID, exist with exactly its token hash and
 // expiry. An existing static-token platform principal with that ID is adopted:
-// its token and generation are replaced. Any other service user with that ID
-// is refused, because adopting it would hand its roles or workload binding to
-// whoever holds the new token. So is a token another service user holds: the
-// gateway check would authenticate it as either of them.
+// its token and generation are replaced. An organization service user or a
+// plugin workload principal with that ID is refused, because adopting it
+// would hand its roles or its binding to whoever holds the new token. The
+// kind check does not look for a binding of a static-token principal: the API
+// never creates one, so only a direct database write could. A token another
+// service user holds is refused too: the gateway check would authenticate it
+// as either of them.
 //
 // Concurrent calls with the same principal converge without errors: the insert
 // waits for a competing insert and then does nothing, and the update
 // re-evaluates its condition on the row a competing update committed, so one
-// call creates or replaces and the others find the principal unchanged.
+// call creates or replaces and the others find the principal unchanged. Both
+// rely on READ COMMITTED, so the transaction sets it rather than inheriting
+// the database default: under REPEATABLE READ a replica fails with a
+// serialization error instead.
 func ProvisionPlatformPrincipal(ctx context.Context, db Databaser, principal PlatformPrincipal) (ProvisionOutcome, error) {
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return "", err
 	}

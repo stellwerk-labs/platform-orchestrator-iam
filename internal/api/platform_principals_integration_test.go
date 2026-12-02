@@ -3,8 +3,12 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,12 +17,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/stellwerk-labs/golib/hecho"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/stellwerk-labs/platform-orchestrator-iam/internal/model"
 	sharedauthz "github.com/stellwerk-labs/platform-orchestrator-iam/shared/authz"
+	"github.com/stellwerk-labs/platform-orchestrator-iam/shared/genclient"
 	"github.com/stellwerk-labs/platform-orchestrator-iam/shared/userid"
 )
 
@@ -271,6 +277,15 @@ func chartAdmissionToken(t *testing.T) string {
 	return ServiceUserTokenPrefix + string(random)
 }
 
+// serviceUserToken encodes size random bytes as a service user token.
+func serviceUserToken(t *testing.T, size int) string {
+	t.Helper()
+	random := make([]byte, size)
+	_, err := rand.Read(random)
+	require.NoError(t, err)
+	return EncodeServiceUserToken(random)
+}
+
 func writeAdmissionTokenFile(t *testing.T, content string) string {
 	t.Helper()
 	file := filepath.Join(t.TempDir(), "deployment-admission-token")
@@ -299,8 +314,7 @@ func (f *workloadFixture) admissionPrincipal(t *testing.T) PlatformPrincipal {
 }
 
 // The chart's token, read the way the Data Plane reads it, provisions the
-// reserved principal: it authenticates through the gateway check, is what
-// Core accepts as the admission identity and never expires.
+// reserved principal, which authenticates through the gateway check.
 func TestProvisionedAdmissionPrincipalAuthenticatesThroughTheGatewayCheck(t *testing.T) {
 	f := newWorkloadFixture(t)
 	token := chartAdmissionToken(t)
@@ -309,10 +323,33 @@ func TestProvisionedAdmissionPrincipalAuthenticatesThroughTheGatewayCheck(t *tes
 	subject, ok := f.authenticate(t, token)
 	require.True(t, ok)
 	require.Equal(t, model.DeploymentAdmissionPrincipalID, subject)
-	principal := f.admissionPrincipal(t)
-	require.Equal(t, PlatformPrincipalCredentialStaticToken, principal.Credential)
-	require.Equal(t, userid.InternalSystemUuid, principal.GeneratedBy)
-	require.Equal(t, deploymentAdmissionTokenExpiry, principal.CurrentTokenExpiresAt.UTC())
+}
+
+// Core reads the principal over HTTP with the published client before it
+// admits: a static token, no binding and an expiry that parses.
+func TestProvisionedAdmissionPrincipalReadsAsCoreDecodesIt(t *testing.T) {
+	f := newWorkloadFixture(t)
+	require.NoError(t, f.provisionAdmission(t, chartAdmissionToken(t)))
+	router, err := hecho.DefaultEchoServerWithValidation(&hecho.ValidatedServerConfig{
+		AppName: "admission-read-test", Logger: zap.NewNop(), OpenAPIRawSchema: MustDecodeOpenApiSpec(), OpenAPISkipperFn: OpenApiValidatorSkipper,
+	})
+	require.NoError(t, err)
+	f.server.MapRoutes(router)
+	httpServer := httptest.NewServer(router)
+	t.Cleanup(httpServer.Close)
+	client, err := genclient.NewClientWithResponses(httpServer.URL, genclient.WithRequestEditorFn(func(_ context.Context, request *http.Request) error {
+		request.Header.Set("From", userid.InternalSystemUuid.String())
+		return nil
+	}))
+	require.NoError(t, err)
+
+	response, err := client.GetPlatformPrincipalWithResponse(f.ctx, model.DeploymentAdmissionPrincipalID)
+	require.NoError(t, err)
+	require.NotNil(t, response.JSON200, string(response.Body))
+	require.Equal(t, genclient.PlatformPrincipalCredentialStaticToken, response.JSON200.Credential)
+	require.Nil(t, response.JSON200.WorkloadBindingId)
+	require.NotNil(t, response.JSON200.CurrentTokenExpiresAt)
+	require.True(t, deploymentAdmissionTokenExpiry.Equal(*response.JSON200.CurrentTokenExpiresAt))
 }
 
 // Only the file's exact token authenticates.
@@ -401,7 +438,6 @@ func TestWeakAdmissionTokenRefusesStart(t *testing.T) {
 		"two tokens":          token + " " + chartAdmissionToken(t),
 		"interior line break": token[:20] + "\n" + token[20:],
 		"unpadded":            ServiceUserTokenPrefix + payload[:43],
-		"short":               ServiceUserTokenPrefix + payload[:40],
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := f.provisionAdmission(t, content)
@@ -412,6 +448,47 @@ func TestWeakAdmissionTokenRefusesStart(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing")
 	require.ErrorIs(t, ProvisionDeploymentAdmissionPrincipal(f.ctx, f.server.Database, f.server.Logger, missing), os.ErrNotExist)
 	require.Zero(t, f.platformPrincipalCount(t))
+}
+
+// The length bound is exactly an API-issued token's: 33 bytes pass, 32 do not.
+func TestAdmissionTokenLengthBoundary(t *testing.T) {
+	f := newWorkloadFixture(t)
+	require.ErrorContains(t, f.provisionAdmission(t, serviceUserToken(t, ServiceUserTokenEntropyBytes-1)), "at least 33 bytes")
+
+	token := serviceUserToken(t, ServiceUserTokenEntropyBytes)
+	require.NoError(t, f.provisionAdmission(t, token))
+	subject, ok := f.authenticate(t, token)
+	require.True(t, ok)
+	require.Equal(t, model.DeploymentAdmissionPrincipalID, subject)
+}
+
+// The file size bound is the Data Plane's: 16 KiB pass, one byte more does
+// not, so both sides accept the same files.
+func TestAdmissionTokenFileSizeBoundary(t *testing.T) {
+	f := newWorkloadFixture(t)
+	token := chartAdmissionToken(t)
+	largest := token + strings.Repeat("\n", 16*1024-len(token))
+
+	require.NoError(t, f.provisionAdmission(t, largest))
+	require.ErrorContains(t, f.provisionAdmission(t, largest+"\n"), "is larger than 16384 bytes")
+}
+
+// A lock held elsewhere does not hang start-up: provisioning gives up at its
+// deadline and says what it waited for.
+func TestAdmissionProvisioningGivesUpOnAHeldLock(t *testing.T) {
+	f := newWorkloadFixture(t)
+	lock, err := f.raw.BeginTx(f.ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = lock.Rollback() }()
+	_, err = lock.ExecContext(f.ctx, `LOCK TABLE service_user_tokens IN SHARE ROW EXCLUSIVE MODE`)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(f.ctx, 200*time.Millisecond)
+	defer cancel()
+
+	err = ProvisionDeploymentAdmissionPrincipal(ctx, f.server.Database, f.server.Logger, writeAdmissionTokenFile(t, chartAdmissionToken(t)))
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "gave up waiting for PostgreSQL to write the deployment admission principal; "+
+		"another transaction may hold a lock on service_user_tokens")
 }
 
 // While IAM provisions the principal, the API can neither replace nor delete
@@ -541,8 +618,25 @@ func TestConcurrentAdmissionProvisioningConverges(t *testing.T) {
 	requireAudited(t, logs, "regenerated platform principal token", userid.InternalSystemUuid, audited)
 }
 
+// leakForms returns every 16-character window of a token's payload and of its
+// decoded bytes, raw and in hex, so a partial or re-encoded leak is found too.
+func leakForms(t *testing.T, token string) []string {
+	t.Helper()
+	payload := strings.TrimPrefix(token, ServiceUserTokenPrefix)
+	raw, err := DecodeSessionToken(payload)
+	require.NoError(t, err)
+	var forms []string
+	for _, encoded := range []string{payload, string(raw), hex.EncodeToString(raw)} {
+		for start := 0; start+16 <= len(encoded); start++ {
+			forms = append(forms, encoded[start:start+16])
+		}
+	}
+	return forms
+}
+
 // The token reaches no log entry at any level, no error and no stored
-// column: IAM keeps only its hash, like an API-issued token.
+// column, whole, in part or re-encoded: IAM keeps only its hash, like an
+// API-issued token.
 func TestAdmissionTokenNeverReachesLogsErrorsOrStorage(t *testing.T) {
 	f := newWorkloadFixture(t)
 	core, logs := observer.New(zap.DebugLevel)
@@ -559,7 +653,6 @@ func TestAdmissionTokenNeverReachesLogsErrorsOrStorage(t *testing.T) {
 	for _, content := range []string{payload, token + " " + replacement, token[:40]} {
 		err := f.provisionAdmission(t, content)
 		require.Error(t, err)
-		require.NotContains(t, err.Error(), strings.TrimPrefix(content, ServiceUserTokenPrefix))
 		texts = append(texts, err.Error())
 	}
 	var stored string
@@ -570,9 +663,10 @@ func TestAdmissionTokenNeverReachesLogsErrorsOrStorage(t *testing.T) {
 	for _, entry := range logs.All() {
 		texts = append(texts, entry.Message+" "+fmt.Sprint(entry.ContextMap()))
 	}
+	forms := append(leakForms(t, token), leakForms(t, replacement)...)
 	for _, text := range texts {
-		for _, secret := range []string{payload, strings.TrimPrefix(replacement, ServiceUserTokenPrefix)} {
-			require.NotContains(t, text, secret)
+		for _, form := range forms {
+			require.NotContains(t, text, form)
 		}
 	}
 }

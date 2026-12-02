@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -22,7 +23,10 @@ import (
 const serviceUsersMayNotIssuePlatformTokens = "service users may not issue static platform tokens"
 
 const (
-	deploymentAdmissionTokenFileSetting       = "DEPLOYMENT_ADMISSION_TOKEN_FILE"
+	deploymentAdmissionTokenFileSetting = "DEPLOYMENT_ADMISSION_TOKEN_FILE"
+	// maxDeploymentAdmissionTokenFileBytes is the Data Plane's bound for the
+	// same file, so a file one side accepts the other accepts too.
+	maxDeploymentAdmissionTokenFileBytes      = 16 * 1024
 	deploymentAdmissionPrincipalIsProvisioned = "the deployment admission principal is provisioned from " +
 		deploymentAdmissionTokenFileSetting + "; replace the token in that file and restart IAM"
 )
@@ -85,7 +89,10 @@ func ProvisionDeploymentAdmissionPrincipal(ctx context.Context, db model.Databas
 		CurrentTokenExpiresAt: &expiry, CurrentTokenSha256Hash: hash[:],
 	}
 	outcome, err := model.ProvisionPlatformPrincipal(ctx, db, principal)
-	if err != nil {
+	if err != nil && ctx.Err() != nil {
+		return fmt.Errorf("%s: gave up waiting for PostgreSQL to write the deployment admission principal; "+
+			"another transaction may hold a lock on service_user_tokens: %w", deploymentAdmissionTokenFileSetting, ctx.Err())
+	} else if err != nil {
 		return fmt.Errorf("%s: %w", deploymentAdmissionTokenFileSetting, err)
 	}
 	logger = logger.With(zap.Stringer("platform_principal_id", principal.ID), zap.Stringer("operator", operator),
@@ -103,23 +110,33 @@ func ProvisionDeploymentAdmissionPrincipal(ctx context.Context, db model.Databas
 }
 
 // readDeploymentAdmissionToken returns the hash that the gateway check
-// (InternalAuthenticate) computes for the token in file. It trims surrounding
-// whitespace like the Data Plane, which sends the same file as its bearer
-// token, and accepts only a token the check authenticates as a service user,
-// with at least the entropy of an API-issued one. Re-encoding the decoded
-// bytes must reproduce the token: that rules out an empty file, a missing
-// prefix, line breaks the decoder would skip and non-canonical padding.
-// Errors never contain the token.
-func readDeploymentAdmissionToken(file string) ([32]byte, error) {
-	content, err := os.ReadFile(file) // #nosec G304 -- operator-configured token path.
+// (InternalAuthenticate) computes for the token in name. It reads at most the
+// Data Plane's bound and trims surrounding whitespace like the Data Plane,
+// which sends the same file as its bearer token. It accepts only a token the
+// check authenticates as a service user, with at least the length of an
+// API-issued one; it cannot tell whether the bytes are random. Re-encoding
+// the decoded bytes must reproduce the token: that rules out an empty file, a
+// missing prefix, line breaks the decoder would skip and non-canonical
+// padding. Errors never contain the token.
+func readDeploymentAdmissionToken(name string) ([32]byte, error) {
+	file, err := os.Open(name) // #nosec G304 -- operator-configured token path.
 	if err != nil {
 		return [32]byte{}, err
+	}
+	defer func() { _ = file.Close() }()
+	content, err := io.ReadAll(io.LimitReader(file, maxDeploymentAdmissionTokenFileBytes+1))
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if len(content) > maxDeploymentAdmissionTokenFileBytes {
+		return [32]byte{}, fmt.Errorf("%s is larger than %d bytes, the limit the Data Plane applies to the same file",
+			name, maxDeploymentAdmissionTokenFileBytes)
 	}
 	token := strings.TrimSpace(string(content))
 	raw, err := DecodeSessionToken(strings.TrimPrefix(token, ServiceUserTokenPrefix))
 	if err != nil || EncodeServiceUserToken(raw) != token || len(raw) < ServiceUserTokenEntropyBytes {
 		return [32]byte{}, fmt.Errorf("%s must hold one token: %s followed by padded base64url of at least %d bytes (%d characters)",
-			file, ServiceUserTokenPrefix, ServiceUserTokenEntropyBytes, base64.URLEncoding.EncodedLen(ServiceUserTokenEntropyBytes))
+			name, ServiceUserTokenPrefix, ServiceUserTokenEntropyBytes, base64.URLEncoding.EncodedLen(ServiceUserTokenEntropyBytes))
 	}
 	_, hash := classifyToken(token)
 	return hash, nil
