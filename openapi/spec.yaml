@@ -2199,7 +2199,9 @@ components:
           maximum: 3660
           example: 30
         roles:
-          description: The initial set of roles to assign to this service user. These can be modified later.
+          description: >-
+            Omitting roles assigns the organization's Admin role. An empty array assigns no roles.
+            An explicit list assigns the listed roles and scopes. Specify only the roles the service user needs.
           type: array
           items:
             $ref: "#/components/schemas/ServiceUserRole"

@@ -184,3 +184,8 @@ that IAM publishes.
 ## 2026-12-04: Console cost settings qualification
 
 - Route the cost settings endpoint through the existing optional IAM browser fixture to the real Data Plane peer. The fixture continues to authenticate each local request, and the peer uses disposable Vault Transit for credential storage.
+
+
+## 2026-12-04: Service-user role inputs
+
+- Document the existing distinction between omitted roles, explicitly empty roles and an explicit assignment list.
