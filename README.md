@@ -193,14 +193,18 @@ replicas and the matching Console before using runtime policy changes.
 
 The optional browser qualification entry is
 `TestInstallationSettingsConsoleWithRealDataPlaneAndIAM`. It launches a real
-Data Plane peer with the actual IAM authorizer and isolated PostgreSQL schemas,
-then drives the actual Console settings components in Chromium. Build its assets
+Data Plane and Core peers with the actual IAM authorizer and isolated PostgreSQL
+schemas, then drives the actual Console settings components in Chromium. Build its assets
 with Console's `apps/main/scripts/platform-settings-live_test.mjs --build <dir>`.
 Supply `PLATFORM_SETTINGS_BROWSER_DRIVER`, `PLATFORM_SETTINGS_BROWSER_ASSETS`,
-`PLATFORM_SETTINGS_DP_SOURCE`, `DATABASE_URL` and
+`PLATFORM_SETTINGS_DP_SOURCE`, `PLATFORM_SETTINGS_CP_SOURCE`, `DATABASE_URL` and
 `MODEL_TEST_DB_CONNECTION_STRING`, then run that integration-tag test. Only the
 disposable browser context trusts the local fixture certificate; the peer uses
 a test-specific CA pool. No authentication or settings APIs are mocked.
+
+For the Console's `cost-settings-live_test.mjs` driver, use a disposable Vault
+with Transit enabled and set `COST_POLICY_TEST_VAULT_ADDR` and
+`COST_POLICY_TEST_VAULT_TOKEN` for the Data Plane peer.
 
 ## PostgreSQL transport security
 

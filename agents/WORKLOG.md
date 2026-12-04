@@ -171,3 +171,8 @@ See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidan
   `-tags integration ./internal/api ./internal/model` on PostgreSQL 17, and a
   real-binary smoke run (no principal without the setting, refusal of the UUID
   as binding writer, provisioning, 409, restart, bare-token refusal).
+
+## 2026-12-04: Console cost settings qualification
+
+- Added the cost settings route to the optional browser fixture and documented its Core and Vault inputs. No IAM service routes changed. See `DECISIONS.md` and `LEARNINGS.md`.
+- `make generate` left generated sources unchanged. Both Console drivers passed against local IAM, Core, Data Plane, PostgreSQL and Vault Transit, including the stale revision refusal and write-only key checks.

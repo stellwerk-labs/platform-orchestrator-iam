@@ -180,3 +180,7 @@ that IAM publishes.
   per-replica guard. The unit test of "unset creates nothing" became a test
   of the retire path: whether provisioning runs is now `main`'s decision, and
   CI's compose suite starts IAM without the setting.
+
+## 2026-12-04: Console cost settings qualification
+
+- Route the cost settings endpoint through the existing optional IAM browser fixture to the real Data Plane peer. The fixture continues to authenticate each local request, and the peer uses disposable Vault Transit for credential storage.

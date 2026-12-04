@@ -68,3 +68,7 @@ dynamic schemas, examples and imports.
 - `INSERT ... ON CONFLICT DO NOTHING` under a REPEATABLE READ default does not
   wait-then-skip like READ COMMITTED: a replica fails with 40001. Set the
   isolation a convergence argument depends on explicitly.
+
+## 2026-12-04: Console cost settings qualification
+
+- Fresh IAM worktrees need `make generate` before compiling integration tests because existing test mocks are ignored. The real browser fixture runs each driver in independently initialized PostgreSQL schemas.
