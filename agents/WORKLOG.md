@@ -173,3 +173,5 @@ See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidan
   as binding writer, provisioning, 409, restart, bare-token refusal).
 
 - Moved the IAM candidate draft reservation after local artifact proof. Added exact-ID create and finalization guards, signed reservation recovery, per-attempt evidence names, and complete earlier-copy checks. Verified the protected candidate path and stable path contracts, certificate invocation, and an isolated TLS fixture with real Git and gh. See DECISIONS and LEARNINGS.
+
+- Closed IAM's release-inventory and empty-draft review findings. A full authenticated release page now forces a numbered continuation even without a Link header, and the same immutable release ID must report an empty asset list before publication. The TLS fixture refused the page-2 foreign draft, repeated pages, a hidden attached asset and an assets API failure. GitHub's returned `target_commitish` remains bound for drift, including `main` for an existing signed tag.

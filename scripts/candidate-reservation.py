@@ -223,15 +223,23 @@ class Reservation:
         return receipts[0]
 
     def inventory(self):
-        pages = api("releases?per_page=100", paginate=True)
-        require(isinstance(pages, list) and pages and all(isinstance(page, list) and len(page) <= 100
-                                                         for page in pages), "incomplete release inventory")
-        releases = [release for page in pages for release in page]
-        require(all(isinstance(release, dict) and type(release.get("tag_name")) is str and
-                    type(release.get("draft")) is bool and positive_int(release.get("id"))
-                    for release in releases), "invalid release inventory")
-        require(len({release["id"] for release in releases}) == len(releases), "duplicated release inventory")
-        return [release for release in releases if release["tag_name"] == self.tag]
+        found = []
+        seen = set()
+        for number in range(1, 101):
+            page = api(f"releases?per_page=100&page={number}")
+            require(isinstance(page, list) and len(page) <= 100, "incomplete release inventory")
+            for release in page:
+                require(isinstance(release, dict) and type(release.get("tag_name")) is str and
+                        type(release.get("draft")) is bool and positive_int(release.get("id")),
+                        "invalid release inventory")
+                require(release["id"] not in seen, "duplicated release inventory")
+                seen.add(release["id"])
+                if release["tag_name"] == self.tag:
+                    found.append(release)
+            # Request the next page explicitly after a full response, even without a Link header.
+            if len(page) < 100:
+                return found
+        raise ValueError("release-list safety limit reached; hold candidate release for reconciliation")
 
     def fingerprint(self, release):
         require(matches(release, {"tag_name": self.tag, "name": self.tag, "body": self.notes,
@@ -248,6 +256,8 @@ class Reservation:
         require(len(drafts) == 1 and self.fingerprint(drafts[0]) == owner and
                 self.fingerprint(api(f"releases/{release_id}")) == owner,
                 "the reserved release ID and unchanged draft no longer match GitHub inventory")
+        assets = api(f"releases/{release_id}/assets?per_page=100&page=1")
+        require(assets == [], "reserved candidate release assets are not authoritatively empty")
         require(self.verify_tag() == self.tag_object, "candidate tag moved")
 
     def create(self):
