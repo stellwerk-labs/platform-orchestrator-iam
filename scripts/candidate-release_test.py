@@ -72,9 +72,16 @@ class CandidateReleaseTests(unittest.TestCase):
         self.assertIn("github.event_name == 'workflow_dispatch'", publication)
         self.assertIn("environment: public-release-candidate", publication)
         self.assertIn("- candidate-preflight", publication)
-        self.assertIn("--verify-tag --draft --prerelease --latest=false", publication)
+        self.assertIn("candidate-reservation.py reserve", publication)
+        self.assertIn("candidate-reservation.py before-copy", publication)
+        self.assertIn("candidate-reservation.py expose", publication)
+        self.assertLess(publication.index("cmp "), publication.index("candidate-reservation.py reserve"))
+        self.assertLess(publication.index("candidate-reservation.py reserve"),
+                        publication.index("Retain the immutable candidate reservation receipt"))
+        self.assertLess(publication.index("Retain the immutable candidate reservation receipt"),
+                        publication.index("candidate-reservation.py before-copy"))
         self.assertIn("ref: ${{ inputs.candidate_sha }}", publication)
-        self.assertIn("--check-image-absent", publication)
+        self.assertIn("--check-oci-absent", publication)
         self.assertNotIn("semantic-release-action@", publication)
         self.assertNotIn("git tag ", publication)
         self.assertNotIn(":latest", publication)

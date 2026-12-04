@@ -180,3 +180,5 @@ that IAM publishes.
   per-replica guard. The unit test of "unset creates nothing" became a test
   of the retire path: whether provisioning runs is now `main`'s decision, and
   CI's compose suite starts IAM without the setting.
+
+- Candidate publication recognizes a free destination or an unchanged empty draft already reserved by this exact authenticated workflow run. Everything else holds for reconciliation. The release ID comes from the authenticated REST create response. The verified Fulcio invocation binds the receipt to an attempt, and every prior attempt must explicitly have skipped OCI copy.

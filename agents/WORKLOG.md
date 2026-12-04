@@ -171,3 +171,5 @@ See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidan
   `-tags integration ./internal/api ./internal/model` on PostgreSQL 17, and a
   real-binary smoke run (no principal without the setting, refusal of the UUID
   as binding writer, provisioning, 409, restart, bare-token refusal).
+
+- Moved the IAM candidate draft reservation after local artifact proof. Added exact-ID create and finalization guards, signed reservation recovery, per-attempt evidence names, and complete earlier-copy checks. Verified the protected candidate path and stable path contracts, certificate invocation, and an isolated TLS fixture with real Git and gh. See DECISIONS and LEARNINGS.

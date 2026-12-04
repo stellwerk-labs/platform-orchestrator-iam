@@ -91,7 +91,9 @@ def main():
     parser.add_argument("tag")
     parser.add_argument("sha")
     parser.add_argument("--environment-json", type=Path, required=True)
-    parser.add_argument("--check-image-absent", metavar="OWNER/REPOSITORY")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--check-image-absent", metavar="OWNER/REPOSITORY")
+    checks.add_argument("--check-oci-absent", metavar="OWNER/REPOSITORY")
     args = parser.parse_args()
     # Validate before using the tag as a Git revision or pathname.
     validate_identity(args.tag, args.sha, args.sha, args.sha)
@@ -101,11 +103,13 @@ def main():
     validate_environment(json.loads(args.environment_json.read_text()))
     if not Path("docs/releases", args.tag + ".md").is_file():
         raise ValueError("reviewed candidate notes must exist in docs/releases/<candidate-tag>.md")
-    if args.check_image_absent:
-        if args.check_image_absent != REPOSITORY:
+    destination = args.check_image_absent or args.check_oci_absent
+    if destination:
+        if destination != REPOSITORY:
             raise ValueError("only the reviewed public IAM image destination is supported")
-        assert_release_unreserved(args.tag)
-        assert_image_absent(args.check_image_absent, args.tag)
+        if args.check_image_absent:
+            assert_release_unreserved(args.tag)
+        assert_image_absent(destination, args.tag)
     print(f"Verified release candidate {args.tag} at {args.sha}; no publication performed.")
 
 

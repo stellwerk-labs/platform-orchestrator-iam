@@ -68,3 +68,5 @@ dynamic schemas, examples and imports.
 - `INSERT ... ON CONFLICT DO NOTHING` under a REPEATABLE READ default does not
   wait-then-skip like READ COMMITTED: a replica fails with 40001. Set the
   isolation a convergence argument depends on explicitly.
+
+- The published IAM workflow's draft reservation preceded builds and could strand a candidate before any OCI copy. GitHub attempt job data gives terminal step conclusions even when a skipped step has timestamps. Artifact metadata provides a run ID and digest, while the verified Fulcio leaf provides the attempt.
