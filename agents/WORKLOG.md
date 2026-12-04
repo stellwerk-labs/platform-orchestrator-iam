@@ -175,3 +175,13 @@ See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidan
 - Moved the IAM candidate draft reservation after local artifact proof. Added exact-ID create and finalization guards, signed reservation recovery, per-attempt evidence names, and complete earlier-copy checks. Verified the protected candidate path and stable path contracts, certificate invocation, and an isolated TLS fixture with real Git and gh. See DECISIONS and LEARNINGS.
 
 - Closed IAM's release-inventory and empty-draft review findings. A full authenticated release page now forces a numbered continuation even without a Link header, and the same immutable release ID must report an empty asset list before publication. The TLS fixture refused the page-2 foreign draft, repeated pages, a hidden attached asset and an assets API failure. GitHub's returned `target_commitish` remains bound for drift, including `main` for an existing signed tag.
+
+## 2026-12-04: Console cost settings qualification
+
+- Added the cost settings route to the optional browser fixture and documented its Core and Vault inputs. No IAM service routes changed. See `DECISIONS.md` and `LEARNINGS.md`.
+- `make generate` left generated sources unchanged. Both Console drivers passed against local IAM, Core, Data Plane, PostgreSQL and Vault Transit, including the stale revision refusal and write-only key checks.
+
+
+## 2026-12-04: Service-user role inputs
+
+- Updated the IAM OpenAPI field description and regenerated associated descriptions and comments. The default Admin, seeded roles and custom roles tests passed, with CI-pinned golangci-lint 2.11.4. See `DECISIONS.md` and `LEARNINGS.md`.

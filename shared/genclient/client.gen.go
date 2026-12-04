@@ -977,7 +977,7 @@ type ServiceUserCreateBody struct {
 	// Example: 30
 	ExpiryInDays int `json:"expiry_in_days"`
 
-	// Roles The initial set of roles to assign to this service user. These can be modified later.
+	// Roles Omitting roles assigns the organization's Admin role. An empty array assigns no roles. An explicit list assigns the listed roles and scopes. Specify only the roles the service user needs.
 	//
 	// Example: [{"id":"01234567-89ab-cdef-0123-456789abcdef"}]
 	Roles *[]ServiceUserRole `json:"roles,omitempty"`

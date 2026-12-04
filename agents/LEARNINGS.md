@@ -70,3 +70,12 @@ dynamic schemas, examples and imports.
   isolation a convergence argument depends on explicitly.
 
 - The published IAM workflow's draft reservation preceded builds and could strand a candidate before any OCI copy. GitHub attempt job data gives terminal step conclusions even when a skipped step has timestamps. Artifact metadata provides a run ID and digest, while the verified Fulcio leaf provides the attempt.
+
+## 2026-12-04: Console cost settings qualification
+
+- Fresh IAM worktrees need `make generate` before compiling integration tests because existing test mocks are ignored. The real browser fixture runs each driver in independently initialized PostgreSQL schemas.
+
+
+## 2026-12-04: Service-user role inputs
+
+- The creation API defaults to organization Admin only when the decoded role list pointer is nil.

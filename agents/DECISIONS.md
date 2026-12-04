@@ -182,3 +182,12 @@ that IAM publishes.
   CI's compose suite starts IAM without the setting.
 
 - Candidate publication recognizes a free destination or an unchanged empty draft already reserved by this exact authenticated workflow run. Everything else holds for reconciliation. The release ID comes from the authenticated REST create response. The verified Fulcio invocation binds the receipt to an attempt, and every prior attempt must explicitly have skipped OCI copy.
+
+## 2026-12-04: Console cost settings qualification
+
+- Route the cost settings endpoint through the existing optional IAM browser fixture to the real Data Plane peer. The fixture continues to authenticate each local request, and the peer uses disposable Vault Transit for credential storage.
+
+
+## 2026-12-04: Service-user role inputs
+
+- Document the existing distinction between omitted roles, explicitly empty roles and an explicit assignment list.
