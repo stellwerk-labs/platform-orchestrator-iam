@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 candidate = importlib.import_module("candidate-release")
@@ -242,33 +243,66 @@ class Reservation:
         raise ValueError("release-list safety limit reached; hold candidate release for reconciliation")
 
     def fingerprint(self, release):
+        author = release.get("author") if isinstance(release, dict) else None
+        author_id = author.get("id") if isinstance(author, dict) else None
         require(matches(release, {"tag_name": self.tag, "name": self.tag, "body": self.notes,
-                                  "draft": True, "prerelease": True, "published_at": None, "assets": []}) and
-                positive_int(release.get("id")) and positive_int((release.get("author") or {}).get("id")) and
-                all(isinstance(release.get(field), str) and release[field]
-                    for field in ("target_commitish", "created_at")), "candidate draft is changed, populated or published")
-        return {key: release[key] for key in ("id", "target_commitish", "created_at")} | {"author_id": release["author"]["id"]}
+                                  "target_commitish": self.sha, "published_at": None, "assets": []}) and
+                release.get("draft") is True and release.get("prerelease") is True and
+                positive_int(release.get("id")) and positive_int(author_id),
+                "candidate draft is changed, populated or published")
+        return {"id": release["id"], "target_commitish": self.sha, "author_id": author_id}
 
     def require_owned(self, owner):
         release_id = owner["id"]
         require(positive_int(release_id), "reservation receipt has no numeric release ID")
-        drafts = self.inventory()
-        require(len(drafts) == 1 and self.fingerprint(drafts[0]) == owner and
-                self.fingerprint(api(f"releases/{release_id}")) == owner,
-                "the reserved release ID and unchanged draft no longer match GitHub inventory")
-        assets = api(f"releases/{release_id}/assets?per_page=100&page=1")
-        require(assets == [], "reserved candidate release assets are not authoritatively empty")
-        require(self.verify_tag() == self.tag_object, "candidate tag moved")
+        for delay in (1, 2, 4, 0):
+            require(self.fingerprint(api(f"releases/{release_id}")) == owner,
+                    "the reserved release ID no longer matches GitHub readback")
+            assets = api(f"releases/{release_id}/assets?per_page=100&page=1")
+            require(assets == [], "reserved candidate release assets are not authoritatively empty")
+            require(self.verify_tag() == self.tag_object, "candidate tag moved")
+            drafts = self.inventory()
+            if drafts:
+                require(len(drafts) == 1 and self.fingerprint(drafts[0]) == owner,
+                        "the reserved release ID and unchanged draft no longer match GitHub inventory")
+                return
+            # A matching draft can be readable by ID before it appears in the list.
+            if delay:
+                time.sleep(delay)
+        require(False, "the exact reserved draft is missing from GitHub inventory")
+
+    def record_post(self, state, response=None):
+        data = {"state": state, "tag": self.tag, "source": self.sha, "run": self.run, "attempt": self.attempt,
+                "notes_sha256": hashlib.sha256(self.notes.encode()).hexdigest()}
+        if isinstance(response, dict):
+            author = response.get("author")
+            author_id = author.get("id") if isinstance(author, dict) else None
+            body, assets, date = (response.get(key) for key in ("body", "assets", "created_at"))
+            data["response"] = {
+                "id": response["id"] if positive_int(response.get("id")) else None,
+                "author_id": author_id if positive_int(author_id) else None,
+                "tag_matches": response.get("tag_name") == self.tag,
+                "name_matches": response.get("name") == self.tag,
+                "source_matches": response.get("target_commitish") == self.sha,
+                "draft": response.get("draft") is True,
+                "prerelease": response.get("prerelease") is True,
+                "unpublished": matches(response, {"published_at": None}),
+                "asset_count": len(assets) if isinstance(assets, list) else None,
+                "notes_sha256": hashlib.sha256(body.encode()).hexdigest() if isinstance(body, str) else None,
+                "created_at": date if isinstance(date, str) and re.fullmatch(
+                    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", date) else None,
+            }
+        (self.directory.parent / "candidate-reservation-post.json").write_text(json.dumps(data, sort_keys=True) + "\n")
 
     def create(self):
         require(not self.inventory(), "an existing release has no authenticated reservation")
         require(self.verify_tag() == self.tag_object, "candidate tag moved")
         # Only the successful POST response supplies the ID. A later tag lookup cannot establish ownership.
+        self.record_post("intent")
         created = api("releases", "POST", {"tag_name": self.tag, "target_commitish": self.sha, "name": self.tag,
                                           "body": self.notes, "draft": True, "prerelease": True, "make_latest": "false"})
-        fingerprint = self.fingerprint(created)
-        self.require_owned(fingerprint)
-        return fingerprint
+        self.record_post("response", created)
+        return self.fingerprint(created)
 
     def reserve(self):
         self.directory.mkdir(mode=0o700)

@@ -221,17 +221,20 @@ jobs:
           path: ${{ runner.temp }}/candidate-reservation/
           if-no-files-found: error
 
-      - name: Publish only the inspected OCI layout without changing attestations
+      - name: Verify the signed reservation before OCI copy
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: python3 scripts/candidate-reservation.py before-copy
+
+      - name: Publish only the inspected OCI layout without changing attestations
+        env:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
           IMAGE_TAG: ghcr.io/stellwerk-labs/platform-orchestrator-iam:${{ inputs.candidate_tag }}
         run: |
           set -euo pipefail
           OCI_REFERENCE="$(cat "$RUNNER_TEMP/server-oci-reference")"
-          python3 scripts/candidate-reservation.py before-copy
           oras cp --no-tty --from-oci-layout "$RUNNER_TEMP/server-layout:$OCI_REFERENCE" "$IMAGE_TAG"
           test "$(oras resolve "$IMAGE_TAG")" = "$IMAGE_DIGEST"
 
@@ -265,6 +268,14 @@ jobs:
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha }}
         run: python3 scripts/candidate-reservation.py expose
+
+      - name: Retain sanitized reservation diagnostics on failure
+        if: failure() && (steps.reservation.outcome == 'success' || steps.reservation.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: iam-reservation-post-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-reservation-post.json
+          if-no-files-found: ignore
   test-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
