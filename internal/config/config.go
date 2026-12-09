@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/stellwerk-labs/platform-orchestrator-iam/internal/model"
 	sharedauthz "github.com/stellwerk-labs/platform-orchestrator-iam/shared/authz"
 	"github.com/stellwerk-labs/platform-orchestrator-iam/shared/userid"
 )
@@ -109,12 +110,18 @@ type Configuration struct {
 	// PluginWorkloadStaticTokenAdapter names the transitional adapter version
 	// that keeps static tokens of workload-bound service users usable. Off when empty.
 	PluginWorkloadStaticTokenAdapter string `env:"PLUGIN_WORKLOAD_STATIC_TOKEN_ADAPTER" validate:"omitempty,oneof=v1alpha"`
+	// DeploymentAdmissionTokenFile holds the static token of the deployment
+	// admission principal. When set, IAM provisions that principal at start
+	// with this token as its only one; see docs/plugin-workload-identity.md.
+	DeploymentAdmissionTokenFile string `env:"DEPLOYMENT_ADMISSION_TOKEN_FILE"`
 }
 
 // PlatformPermissionHolders returns the principals holding each platform-level
 // permission. Plugin Manager holders must be users: plugin workloads
 // authenticate as service users, so a service user, the internal system
-// identity or the nil UUID is refused and IAM does not start.
+// identity or the nil UUID is refused and IAM does not start. The deployment
+// admission principal holds no platform permission: whoever holds the Data
+// Plane's token file would wield it, so naming it in any list stops IAM.
 func (c *Configuration) PlatformPermissionHolders() (map[string][]uuid.UUID, error) {
 	bindingWriters, err := parsePrincipals(c.PluginWorkloadBindingWriters)
 	if err != nil {
@@ -135,6 +142,11 @@ func (c *Configuration) PlatformPermissionHolders() (map[string][]uuid.UUID, err
 	settingsWriters, err := parsePrincipals(c.PlatformSettingsWriters)
 	if err != nil {
 		return nil, err
+	}
+	for _, holder := range slices.Concat(bindingWriters, readers, writers, settingsReaders, settingsWriters) {
+		if holder == model.DeploymentAdmissionPrincipalID {
+			return nil, fmt.Errorf("platform permission holder %s is the deployment admission principal, which holds no platform permission", holder)
+		}
 	}
 	for _, holder := range slices.Concat(readers, writers, settingsReaders, settingsWriters) {
 		if holder == uuid.Nil || holder == userid.InternalSystemUuid || userid.IsServiceUser(holder) {

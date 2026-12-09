@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/stellwerk-labs/golib/hconfig"
 	"github.com/stretchr/testify/require"
 
+	"github.com/stellwerk-labs/platform-orchestrator-iam/internal/model"
 	sharedauthz "github.com/stellwerk-labs/platform-orchestrator-iam/shared/authz"
 	"github.com/stellwerk-labs/platform-orchestrator-iam/shared/userid"
 )
@@ -238,6 +240,22 @@ func TestConfigurationRefusesPluginManagerHoldersThatAreNotUsers(t *testing.T) {
 		if err := hconfig.LoadConfigWithoutRetag(&cfg); err == nil {
 			t.Fatalf("%s must hold UUIDs", key)
 		}
+	}
+}
+
+// The holder of the Data Plane's token file must not gain a platform
+// permission through any list, including the one that accepts service users.
+func TestConfigurationRefusesTheDeploymentAdmissionPrincipalAsPlatformPermissionHolder(t *testing.T) {
+	for _, key := range []string{
+		"PLUGIN_WORKLOAD_BINDING_WRITERS", "PLUGIN_MANAGER_READERS", "PLUGIN_MANAGER_WRITERS",
+		"PLATFORM_SETTINGS_READERS", "PLATFORM_SETTINGS_WRITERS",
+	} {
+		t.Run(key, func(t *testing.T) {
+			_, err := loadPlatformPermissionHolders(t, map[string]string{key: model.DeploymentAdmissionPrincipalID.String()})
+			if err == nil || !strings.Contains(err.Error(), "is the deployment admission principal, which holds no platform permission") {
+				t.Fatalf("%s naming the deployment admission principal must stop IAM with a clear error, got %v", key, err)
+			}
+		})
 	}
 }
 

@@ -358,10 +358,11 @@ class PublicationTests(unittest.TestCase):
             self.assertLess(job.index("server-publication.py stage"), job.index("oras cp --no-tty"))
             self.assertLess(job.index("oras cp --no-tty"), job.index("bash scripts/authenticate-server-artifact.sh"))
             self.assertIn("server-verification-evidence-", job)
-            if name in ("release", "candidate-release"):
+            if name == "release":
                 self.assertLess(job.index("authenticate-server-artifact.sh"), job.index("gh release edit"))
             if name == "candidate-release":
-                self.assertIn("--verify-tag --draft --prerelease --latest=false", job)
+                self.assertLess(job.index("authenticate-server-artifact.sh"), job.index("candidate-reservation.py expose"))
+                self.assertIn("candidate-reservation.py before-copy", job)
             if name == "candidate-seed":
                 self.assertIn("RELEASE_KIND: seed", job)
                 self.assertNotIn("gh release edit", job)

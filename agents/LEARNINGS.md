@@ -32,3 +32,50 @@ New sensitive read permissions must be excluded from level wildcards, otherwise 
 ## 2026-11-13: Landing signatures
 
 GitHub rebase landing can discard locally signed branch commit signatures. Existing original-image consumer verifies exact HEAD with git verify-commit; signed ancestry or equal tree is insufficient. Existing official GitHub web-flow key and dedicated keyring verify normal squash signatures.
+
+## Native pipeline source export
+
+Keep the released application source and its public SDK contracts aligned; preserve existing compatibility exports.
+
+## 2026-11-25: Pipeline RC documentation
+
+Put availability guidance at feature entry points and keep operational limits explicit.
+Customer guidance must avoid internal experiment history and private environment details.
+For generated documentation, preserve notices in the source templates while retaining
+dynamic schemas, examples and imports.
+
+## 2026-12-02: Deployment admission principal from a token file
+
+- The gateway check classifies a bearer token by prefix: only `SU-` reaches
+  service users; anything else is looked up as a session. A token supplied
+  from outside must carry the prefix, and Go's base64 decoder skips CR/LF and
+  accepts non-zero trailing bits, so validate by re-encoding the decoded bytes.
+- `current_token_sha256_hash` is not unique. Any externally supplied token
+  must be checked against other holders, or authentication picks one at
+  random.
+- A "never" timestamp near year 9999 needs headroom: a time zone conversion
+  east of UTC pushes 9999-12-31T23:59:59Z into year 10000, which Go's JSON
+  encoding refuses.
+- Goroutines released together on a fresh `database/sql` pool still run one
+  after another, because each opens its own connection. A racy check-then-
+  insert survived such a test 5 of 5 times. Hold the replicas at a table lock
+  until `pg_locks` shows every one waiting, then release them; the same
+  mutation then fails 5 of 5 times.
+- `git add` with one path that no longer exists (a file just moved with
+  `git mv`) fails the whole command, and the commit that follows holds only
+  what was staged before. Check `git diff --cached --stat` right before every
+  commit, not only `git status`.
+- `INSERT ... ON CONFLICT DO NOTHING` under a REPEATABLE READ default does not
+  wait-then-skip like READ COMMITTED: a replica fails with 40001. Set the
+  isolation a convergence argument depends on explicitly.
+
+- The published IAM workflow's draft reservation preceded builds and could strand a candidate before any OCI copy. GitHub attempt job data gives terminal step conclusions even when a skipped step has timestamps. Artifact metadata provides a run ID and digest, while the verified Fulcio leaf provides the attempt.
+
+## 2026-12-04: Console cost settings qualification
+
+- Fresh IAM worktrees need `make generate` before compiling integration tests because existing test mocks are ignored. The real browser fixture runs each driver in independently initialized PostgreSQL schemas.
+
+
+## 2026-12-04: Service-user role inputs
+
+- The creation API defaults to organization Admin only when the decoded role list pointer is nil.

@@ -115,6 +115,7 @@ func TestInstallationSettingsConsoleWithRealDataPlaneAndIAM(t *testing.T) {
 	require.NoError(t, err)
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	e.Any("/platform-settings/deployments", echo.WrapHandler(proxy))
+	e.Any("/platform-settings/cost-estimation", echo.WrapHandler(proxy))
 	cpSource := os.Getenv("PLATFORM_SETTINGS_CP_SOURCE")
 	require.NotEmpty(t, cpSource)
 	cpReady := filepath.Join(directory, "cp-ready")

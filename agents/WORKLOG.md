@@ -116,3 +116,72 @@ Added explicit plaintext log authorization and real PostgreSQL-backed API covera
 ## 2026-11-13: IAM 2.8.1 source recovery preparation
 
 Added successor notes carrying reviewed 2.8 behavior and a clear use-2.8.1 upgrade direction. Version2.8.0 remains an immutable lightweight tag on unsigned3e033 and empty draft444742241; run43507431186 was cancelled before image publication, anonymous named-tag readback returned not found. It was never qualified or released. Documented exact signed landing requirement. Preserved 2.8.0 notes, SDK pins and existing gates. See DECISIONS.md and LEARNINGS.md; qualification belongs to actual future verified main source and original artifacts.
+
+## Native pipeline source export
+
+Prepared the Native pipeline application source export. Public artifact publication and hosted qualification are separate release steps.
+
+## 2026-11-25: Pipeline RC documentation
+
+Prepared customer-facing RC availability and deployment-default guidance without
+runtime, schema, dependency or version changes. Focused documentation checks cover
+text, links, file hashes and applicable generator templates; the full functional
+suite was not rerun because the qualified application code is unchanged.
+See DECISIONS.md and LEARNINGS.md for scope and documentation maintenance guidance.
+
+## 2026-12-02: Deployment admission principal from a token file
+
+- Built `DEPLOYMENT_ADMISSION_TOKEN_FILE` (commit 840475c): IAM provisions
+  the reserved platform principal `00000000-0000-7200-8000-000000000001` at
+  start with the file's token as its only, non-expiring token; 409 for API
+  regenerate and delete while set; adoption and refusal rules; replicas
+  converge. Design and review outcomes in DECISIONS.md, learnings in
+  LEARNINGS.md. Documented in `docs/plugin-workload-identity.md` and README.
+- Tests: 11 PostgreSQL-backed behaviour tests and 1 unit test. Each was
+  proven to bite with a compiling mutation (17 mutations, all killed). The
+  first concurrency test serialized by accident (racy mutation survived 5/5);
+  the gated version kills it 5/5.
+- Checks: `make generate` and `go mod tidy` without drift, `go vet ./...`,
+  golangci-lint v2.11.4 (0 issues), unit tests of touched packages and the
+  shared SDK, full `-tags integration ./internal/api ./internal/model` against
+  PostgreSQL 17 (the CI compose image). Real-binary smoke run with NATS and
+  PostgreSQL: provisioning, authentication, 409 on delete, restart, and
+  refusal of a bare `randAlphaNum` file.
+- Reviews: a fresh design review (duplicate-token refusal and expiry
+  headroom adopted) and a fresh clean-code review at green (one token rule,
+  sharper tests); outcomes and rejections in DECISIONS.md.
+- Not done here: Core chart wiring, release notes for the next RC, a compose
+  e2e for the start-up call. Local signed commits only; no push.
+
+## 2026-12-02: Deployment admission principal, security review round
+
+- Structure: aeca694 (staging mistake, only the test move) and 9adaa63
+  (provisioning as a function `main` calls, server boolean for the 409
+  guard, reserved UUID in `internal/model`). Behaviour: b781ae8 (UUID refused
+  in every platform permission list, explicit READ COMMITTED, 16 KiB file
+  bound, 30 s start-up bound, corrected docstring). Docs and logs in the
+  following commit. Rationale in DECISIONS.md, learnings in LEARNINGS.md.
+- New tests: HTTP read with the published client, expiry in UTC+14, 33/32
+  byte boundary, 16 KiB boundary, held lock, retire path, permission-list
+  refusal; the leak test now searches 16-character windows of the payload and
+  of the raw bytes, raw and in hex. 23 compiling mutations, all killed; the
+  explicit isolation shown under a REPEATABLE READ database default.
+- Checks: `make generate` and `go mod tidy` without drift, `go vet ./...`,
+  golangci-lint v2.11.4 (0 issues), all unit tests, full
+  `-tags integration ./internal/api ./internal/model` on PostgreSQL 17, and a
+  real-binary smoke run (no principal without the setting, refusal of the UUID
+  as binding writer, provisioning, 409, restart, bare-token refusal).
+
+- Moved the IAM candidate draft reservation after local artifact proof. Added exact-ID create and finalization guards, signed reservation recovery, per-attempt evidence names, and complete earlier-copy checks. Verified the protected candidate path and stable path contracts, certificate invocation, and an isolated TLS fixture with real Git and gh. See DECISIONS and LEARNINGS.
+
+- Closed IAM's release-inventory and empty-draft review findings. A full authenticated release page now forces a numbered continuation even without a Link header, and the same immutable release ID must report an empty asset list before publication. The TLS fixture refused the page-2 foreign draft, repeated pages, a hidden attached asset and an assets API failure. GitHub's returned `target_commitish` remains bound for drift, including `main` for an existing signed tag.
+
+## 2026-12-04: Console cost settings qualification
+
+- Added the cost settings route to the optional browser fixture and documented its Core and Vault inputs. No IAM service routes changed. See `DECISIONS.md` and `LEARNINGS.md`.
+- `make generate` left generated sources unchanged. Both Console drivers passed against local IAM, Core, Data Plane, PostgreSQL and Vault Transit, including the stale revision refusal and write-only key checks.
+
+
+## 2026-12-04: Service-user role inputs
+
+- Updated the IAM OpenAPI field description and regenerated associated descriptions and comments. The default Admin, seeded roles and custom roles tests passed, with CI-pinned golangci-lint 2.11.4. See `DECISIONS.md` and `LEARNINGS.md`.

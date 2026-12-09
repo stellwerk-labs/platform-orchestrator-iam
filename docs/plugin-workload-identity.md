@@ -40,7 +40,9 @@ IAM logs every change with the operator: `created plugin workload binding`,
 `revoked plugin workload binding`, `created static-token platform principal`,
 `regenerated platform principal token` and `deleted platform principal`. The
 principal itself records who created it or last regenerated its token
-(`generated_by`, `generated_at`).
+(`generated_by`, `generated_at`). Changes IAM makes at start from
+`DEPLOYMENT_ADMISSION_TOKEN_FILE` use the same messages with IAM's internal
+system identity as operator and `source` set to the setting's name.
 
 ## Plugin workloads
 
@@ -135,6 +137,84 @@ Manager.
   authentication cache TTL.
 - The token expires like any service user token. Regenerate it in time.
 - A plugin workload principal has no static token; regenerating it answers 409.
+
+## The Deployment admission principal from a file
+
+Core admits a Deployment only when the Data Plane calls it with the token of
+the platform principal named in Core's `DEPLOYMENT_ADMISSION_IDENTITY`. IAM can
+provision that principal at start from a token file, so an installation can
+generate the token once and wire all three components without calling this
+API:
+
+| Component | Setting | Value |
+|---|---|---|
+| IAM | `DEPLOYMENT_ADMISSION_TOKEN_FILE` | path of the token file |
+| Data Plane | `DEPLOYMENT_ADMISSION_CORE_BEARER_TOKEN_FILE` | path of the same token file |
+| Core | `DEPLOYMENT_ADMISSION_IDENTITY` | `00000000-0000-7200-8000-000000000001` |
+
+The UUID is fixed and reserved for this principal. It is a service user ID
+that the API never generates. Its display name is `Deployment admission`.
+
+The file holds one token: `SU-` followed by padded base64url that encodes at
+least 33 bytes, the length of an API-issued token. IAM checks the length, not
+whether the bytes are random: generate the token from a cryptographically
+secure random source, with Helm (`printf "SU-%s" (randAlphaNum 64)`) or a shell
+(`printf 'SU-%s' "$(openssl rand -base64 48 | tr '+/' '-_')"`). IAM ignores
+surrounding whitespace and reads at most 16 KiB, like the Data Plane. IAM does
+not start when the file is missing, larger than 16 KiB, empty, malformed or
+too short, or when another service user already holds the token. In
+particular, do not reuse the token of a principal created through this API.
+
+The token is as sensitive as `SUPER_USER_TOKEN`: it authorizes Deployment
+admission for every organization. Keep it in a Secret that only IAM and the
+Data Plane can read.
+
+A provisioning failure stops IAM, and with it every login and every API call
+that IAM authenticates. Provisioning gives up after 30 seconds, for example
+when another transaction holds a lock, and says what it waited for.
+
+What IAM guarantees:
+
+- The token is the principal's only token. IAM stores its SHA-256 hash like
+  any service user token and never writes the token to a log, an error or the
+  database.
+- The token does not expire: its lifetime is the file's.
+  `current_token_expires_at` reads `9999-01-01T00:00:00Z`.
+- The principal belongs to no organization and holds no role, workload binding
+  or platform permission. IAM does not start when its UUID appears in a
+  platform permission list such as `PLUGIN_WORKLOAD_BINDING_WRITERS`. Core
+  recognizes it by its UUID.
+- While the setting is set, regenerating or deleting the principal through the
+  API answers 409. The file is the only source of its token. The guard is per
+  replica: an IAM replica without the setting, for example during a rollout
+  that adds or removes it, lets a holder of `plugin_workload_binding_write`
+  regenerate or delete the principal. The next start with the setting restores
+  the file's token.
+- When a static-token platform principal with the UUID already exists, IAM
+  adopts it and replaces its token. IAM does not start when an organization
+  service user or a plugin workload principal holds the UUID.
+- IAM replicas that start at the same time agree: one creates the principal or
+  replaces its token, the others find it current.
+
+Unset, the setting changes nothing and IAM creates nothing.
+
+**Rotation.** IAM reads the file only at start. Write the new token, then
+restart IAM and the Data Plane together. A Secret mounted with `subPath` never
+refreshes in a running pod, so the Data Plane keeps sending the old token until
+it restarts. The first restarted IAM replica replaces the token. IAM replicas
+still running may accept the old token for up to a minute (the authentication
+cache). Admission fails between the IAM replacement and the Data Plane restart.
+A Secret changed without restarting both changes nothing until the next
+restart of either, which may be an unrelated one: from then on admission fails
+until the other restarts too.
+
+**Moving from an API-created principal.** Generate a new token for the file,
+set Core's `DEPLOYMENT_ADMISSION_IDENTITY` to the UUID above, then delete the
+old principal.
+
+**Retiring.** Unsetting the setting does not revoke the token. Unset it,
+restart IAM, then delete the principal through
+`DELETE /platform-principals/00000000-0000-7200-8000-000000000001`.
 
 ## What Core receives
 

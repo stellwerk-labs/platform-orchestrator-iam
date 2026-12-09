@@ -1198,7 +1198,8 @@ paths:
       description: >-
         Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its
         workload binding and every token issued for it. Due to internal caching, a static token may keep
-        authenticating for up to a minute.
+        authenticating for up to a minute. The deployment admission principal returns 409 while IAM provisions it
+        from DEPLOYMENT_ADMISSION_TOKEN_FILE.
       security:
         - userIdHeader: []
       parameters:
@@ -1210,6 +1211,8 @@ paths:
           $ref: "#/components/responses/403Forbidden"
         "404":
           $ref: "#/components/responses/404NotFound"
+        "409":
+          $ref: "#/components/responses/409Conflict"
 
   /platform-principals/{principalId}/actions/regenerate:
     post:
@@ -1220,7 +1223,8 @@ paths:
       description: >-
         Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system
         identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A
-        plugin workload principal has no static token and returns 409.
+        plugin workload principal has no static token and returns 409, and so does the deployment admission principal
+        while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
       security:
         - userIdHeader: []
       parameters:
@@ -2195,7 +2199,9 @@ components:
           maximum: 3660
           example: 30
         roles:
-          description: The initial set of roles to assign to this service user. These can be modified later.
+          description: >-
+            Omitting roles assigns the organization's Admin role. An empty array assigns no roles.
+            An explicit list assigns the listed roles and scopes. Specify only the roles the service user needs.
           type: array
           items:
             $ref: "#/components/schemas/ServiceUserRole"

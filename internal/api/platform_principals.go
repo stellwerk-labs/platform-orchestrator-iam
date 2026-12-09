@@ -3,7 +3,13 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stellwerk-labs/golib/hlogger"
@@ -15,6 +21,21 @@ import (
 )
 
 const serviceUsersMayNotIssuePlatformTokens = "service users may not issue static platform tokens"
+
+const (
+	deploymentAdmissionTokenFileSetting = "DEPLOYMENT_ADMISSION_TOKEN_FILE"
+	// maxDeploymentAdmissionTokenFileBytes is the Data Plane's bound for the
+	// same file, so a file one side accepts the other accepts too.
+	maxDeploymentAdmissionTokenFileBytes      = 16 * 1024
+	deploymentAdmissionPrincipalIsProvisioned = "the deployment admission principal is provisioned from " +
+		deploymentAdmissionTokenFileSetting + "; replace the token in that file and restart IAM"
+)
+
+// deploymentAdmissionTokenExpiry means never: the token lives as long as the
+// file holds it. The schema and HoldsStaticToken tie a static token to an
+// expiry, so this is a date in the last year RFC 3339 represents, with enough
+// headroom that a time zone conversion stays in that year.
+var deploymentAdmissionTokenExpiry = time.Date(9999, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 // Platform principals belong to no organization and hold no role. Managing
 // them is part of managing plugin identities, so every route requires the
@@ -50,6 +71,81 @@ func toAPIPlatformPrincipalWithToken(principal model.PlatformPrincipal, token st
 		WorkloadBindingId:     view.WorkloadBindingId,
 		Token:                 token,
 	}
+}
+
+// ProvisionDeploymentAdmissionPrincipal makes the token in tokenFile the only
+// token of model.DeploymentAdmissionPrincipalID, creating or adopting the
+// principal. IAM calls it once at start when DEPLOYMENT_ADMISSION_TOKEN_FILE
+// is set; rotating the token means changing the file and restarting IAM.
+func ProvisionDeploymentAdmissionPrincipal(ctx context.Context, db model.Databaser, logger *zap.Logger, tokenFile string) error {
+	hash, err := readDeploymentAdmissionToken(tokenFile)
+	if err != nil {
+		return fmt.Errorf("%s: %w", deploymentAdmissionTokenFileSetting, err)
+	}
+	operator, expiry := userid.InternalSystemUuid, deploymentAdmissionTokenExpiry
+	principal := model.PlatformPrincipal{
+		ID: model.DeploymentAdmissionPrincipalID, DisplayName: "Deployment admission",
+		GeneratedAt: time.Now().UTC(), GeneratedBy: operator,
+		CurrentTokenExpiresAt: &expiry, CurrentTokenSha256Hash: hash[:],
+	}
+	outcome, err := model.ProvisionPlatformPrincipal(ctx, db, principal)
+	if err != nil && ctx.Err() != nil {
+		return fmt.Errorf("%s: gave up waiting for PostgreSQL to write the deployment admission principal; "+
+			"another transaction may hold a lock on service_user_tokens: %w", deploymentAdmissionTokenFileSetting, ctx.Err())
+	} else if err != nil {
+		return fmt.Errorf("%s: %w", deploymentAdmissionTokenFileSetting, err)
+	}
+	logger = logger.With(zap.Stringer("platform_principal_id", principal.ID), zap.Stringer("operator", operator),
+		zap.String("source", deploymentAdmissionTokenFileSetting))
+	switch outcome {
+	case model.ProvisionCreated:
+		logger.Info("created static-token platform principal",
+			zap.String("display_name", principal.DisplayName), zap.Timep("current_token_expires_at", principal.CurrentTokenExpiresAt))
+	case model.ProvisionReplaced:
+		logger.Info("regenerated platform principal token", zap.Timep("current_token_expires_at", principal.CurrentTokenExpiresAt))
+	case model.ProvisionUnchanged:
+		logger.Info("deployment admission principal is current")
+	}
+	return nil
+}
+
+// readDeploymentAdmissionToken returns the hash that the gateway check
+// (InternalAuthenticate) computes for the token in name. It reads at most the
+// Data Plane's bound and trims surrounding whitespace like the Data Plane,
+// which sends the same file as its bearer token. It accepts only a token the
+// check authenticates as a service user, with at least the length of an
+// API-issued one; it cannot tell whether the bytes are random. Re-encoding
+// the decoded bytes must reproduce the token: that rules out an empty file, a
+// missing prefix, line breaks the decoder would skip and non-canonical
+// padding. Errors never contain the token.
+func readDeploymentAdmissionToken(name string) ([32]byte, error) {
+	file, err := os.Open(name) // #nosec G304 -- operator-configured token path.
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer func() { _ = file.Close() }()
+	content, err := io.ReadAll(io.LimitReader(file, maxDeploymentAdmissionTokenFileBytes+1))
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if len(content) > maxDeploymentAdmissionTokenFileBytes {
+		return [32]byte{}, fmt.Errorf("%s is larger than %d bytes, the limit the Data Plane applies to the same file",
+			name, maxDeploymentAdmissionTokenFileBytes)
+	}
+	token := strings.TrimSpace(string(content))
+	raw, err := DecodeSessionToken(strings.TrimPrefix(token, ServiceUserTokenPrefix))
+	if err != nil || EncodeServiceUserToken(raw) != token || len(raw) < ServiceUserTokenEntropyBytes {
+		return [32]byte{}, fmt.Errorf("%s must hold one token: %s followed by padded base64url of at least %d bytes (%d characters)",
+			name, ServiceUserTokenPrefix, ServiceUserTokenEntropyBytes, base64.URLEncoding.EncodedLen(ServiceUserTokenEntropyBytes))
+	}
+	_, hash := classifyToken(token)
+	return hash, nil
+}
+
+// provisionedFromFile reports whether principal is the deployment admission
+// principal this IAM provisions from its file, which the API must not change.
+func (s *Server) provisionedFromFile(principal uuid.UUID) bool {
+	return s.DeploymentAdmissionProvisioned && principal == model.DeploymentAdmissionPrincipalID
 }
 
 func (s *Server) ListPlatformPrincipals(ctx context.Context, _ ListPlatformPrincipalsRequestObject) (ListPlatformPrincipalsResponseObject, error) {
@@ -115,6 +211,9 @@ func (s *Server) RegeneratePlatformPrincipal(ctx context.Context, request Regene
 	if err != nil {
 		return nil, err
 	}
+	if s.provisionedFromFile(request.PrincipalId) {
+		return RegeneratePlatformPrincipal409JSONResponse{Generate409Response(deploymentAdmissionPrincipalIsProvisioned)}, nil
+	}
 	if userid.IsServiceUser(operator) {
 		return RegeneratePlatformPrincipal403JSONResponse{Generate403Response(serviceUsersMayNotIssuePlatformTokens)}, nil
 	}
@@ -163,6 +262,9 @@ func (s *Server) DeletePlatformPrincipal(ctx context.Context, request DeletePlat
 	operator, err := s.checkPlatformPermission(ctx, sharedauthz.PermissionPluginWorkloadBindingWrite)
 	if err != nil {
 		return nil, err
+	}
+	if s.provisionedFromFile(request.PrincipalId) {
+		return DeletePlatformPrincipal409JSONResponse{Generate409Response(deploymentAdmissionPrincipalIsProvisioned)}, nil
 	}
 	err = s.Database.DeletePlatformPrincipal(ctx, nil, request.PrincipalId)
 	if notFound, ok := model.IsErrNotFound(err); ok {

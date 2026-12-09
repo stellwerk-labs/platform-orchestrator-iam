@@ -20,16 +20,16 @@ require (
 	github.com/pressly/goose/v3 v3.27.1
 	github.com/sendgrid/sendgrid-go v3.16.1+incompatible
 	github.com/stellwerk-labs/golib/hconfig v1.0.0
-	github.com/stellwerk-labs/golib/hecho v1.0.0
+	github.com/stellwerk-labs/golib/hecho v1.1.2-0.20261123084530-ff4e1d13b358
 	github.com/stellwerk-labs/golib/herrors v1.0.0
 	github.com/stellwerk-labs/golib/hlogger v1.0.0
-	github.com/stellwerk-labs/golib/hmessaging v1.1.1
+	github.com/stellwerk-labs/golib/hmessaging v1.1.2-0.20261123084530-ff4e1d13b358
 	github.com/stellwerk-labs/golib/hnats v1.1.1
 	github.com/stellwerk-labs/golib/hpostgresconnect v1.0.0
 	github.com/stellwerk-labs/golib/hstandardoutbox v1.1.1
-	github.com/stellwerk-labs/golib/htelemetry v1.0.0
+	github.com/stellwerk-labs/golib/htelemetry v1.1.2-0.20261123084530-ff4e1d13b358
 	github.com/stellwerk-labs/platform-orchestrator-cp/shared v1.0.0
-	github.com/stellwerk-labs/platform-orchestrator-iam/shared v1.4.0
+	github.com/stellwerk-labs/platform-orchestrator-iam/shared v1.0.1-0.20261123090116-85a9c125b66d
 	github.com/stretchr/testify v1.12.1
 	github.com/workos/workos-go/v6 v6.5.0
 	go.opentelemetry.io/otel/sdk v1.47.0

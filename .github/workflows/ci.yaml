@@ -87,16 +87,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/environments/public-release-candidate" > "$RUNNER_TEMP/candidate-environment.json"
           python3 scripts/candidate-release.py "$CANDIDATE_TAG" "$CANDIDATE_SHA" \
             --environment-json "$RUNNER_TEMP/candidate-environment.json" \
-            --check-image-absent "$GITHUB_REPOSITORY"
-
-      - name: Reserve candidate release without creating a tag or changing latest
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-        run: |
-          set -euo pipefail
-          gh release create "$CANDIDATE_TAG" --verify-tag --draft --prerelease --latest=false \
-            --title "$CANDIDATE_TAG" --notes-file "docs/releases/$CANDIDATE_TAG.md"
+            --check-oci-absent "$GITHUB_REPOSITORY"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@96fe6ef7f33517b61c61be40b68a1882f3264fb8 # v4.0.0
@@ -197,9 +188,45 @@ jobs:
       - name: Retain digest-bound artifact evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: server-artifact-evidence-${{ github.job }}
+          name: server-artifact-evidence-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/server-evidence/
           if-no-files-found: error
+
+      - name: Reinspect the exact local layout and prepare the reservation signer
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          bash scripts/check-server-artifact.sh "$RUNNER_TEMP/server-layout" "$RUNNER_TEMP/server-publication-inspection" \
+            "$(jq -er '.payloads | keys | join(",")' "$RUNNER_TEMP/server-inspection/report.json")"
+          cmp "$RUNNER_TEMP/server-inspection/report.json" "$RUNNER_TEMP/server-publication-inspection/report.json"
+          python3 scripts/release_content.py oci-reference "$RUNNER_TEMP/server-layout" "$IMAGE_DIGEST" > "$RUNNER_TEMP/server-oci-reference"
+          source scripts/publication-tools.sh
+          timeout -k 5s 120s docker pull --quiet "$cosign_image" >/dev/null
+          docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$cosign_image" | grep -Fx "$cosign_image" >/dev/null
+
+      - name: Reserve candidate release without creating a tag or changing latest
+        id: reservation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: python3 scripts/candidate-reservation.py reserve
+
+      - name: Retain the immutable candidate reservation receipt
+        if: steps.reservation.outputs.artifact != ''
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: ${{ steps.reservation.outputs.artifact }}
+          path: ${{ runner.temp }}/candidate-reservation/
+          if-no-files-found: error
+
+      - name: Verify the signed reservation before OCI copy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: python3 scripts/candidate-reservation.py before-copy
 
       - name: Publish only the inspected OCI layout without changing attestations
         env:
@@ -207,10 +234,7 @@ jobs:
           IMAGE_TAG: ghcr.io/stellwerk-labs/platform-orchestrator-iam:${{ inputs.candidate_tag }}
         run: |
           set -euo pipefail
-          bash scripts/check-server-artifact.sh "$RUNNER_TEMP/server-layout" "$RUNNER_TEMP/server-publication-inspection" \
-            "$(jq -er '.payloads | keys | join(",")' "$RUNNER_TEMP/server-inspection/report.json")"
-          cmp "$RUNNER_TEMP/server-inspection/report.json" "$RUNNER_TEMP/server-publication-inspection/report.json"
-          OCI_REFERENCE="$(python3 scripts/release_content.py oci-reference "$RUNNER_TEMP/server-layout" "$IMAGE_DIGEST")"
+          OCI_REFERENCE="$(cat "$RUNNER_TEMP/server-oci-reference")"
           oras cp --no-tty --from-oci-layout "$RUNNER_TEMP/server-layout:$OCI_REFERENCE" "$IMAGE_TAG"
           test "$(oras resolve "$IMAGE_TAG")" = "$IMAGE_DIGEST"
 
@@ -226,7 +250,7 @@ jobs:
       - name: Retain scanned cryptographic and anonymous verification evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: server-verification-evidence-${{ github.job }}
+          name: server-verification-evidence-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/server-verification/
           if-no-files-found: error
 
@@ -242,7 +266,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CANDIDATE_TAG: ${{ inputs.candidate_tag }}
-        run: gh release edit "$CANDIDATE_TAG" --draft=false --latest=false
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: python3 scripts/candidate-reservation.py expose
+
+      - name: Retain sanitized reservation diagnostics on failure
+        if: failure() && (steps.reservation.outcome == 'success' || steps.reservation.outcome == 'failure')
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: iam-reservation-post-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate-reservation-post.json
+          if-no-files-found: ignore
   test-unit:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -255,6 +288,7 @@ jobs:
       - name: Test publication contracts
         run: |
           python3 scripts/candidate-release_test.py
+          python3 scripts/candidate-reservation_test.py
           python3 scripts/stable-release-preflight_test.py
           python3 scripts/server-publication_test.py
           python3 scripts/release_workflow_test.py
