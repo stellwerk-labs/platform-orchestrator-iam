@@ -15,6 +15,24 @@ one, many, or no organizations.
 Native plugin workloads and the Data Plane admission checker authenticate as
 platform principals: service users that belong to no organization and hold no
 role. See [Plugin workload identity and platform principals](docs/plugin-workload-identity.md).
+IAM can provision the Data Plane's Deployment admission principal from a token
+file (`DEPLOYMENT_ADMISSION_TOKEN_FILE`); see
+[the Deployment admission principal from a file](docs/plugin-workload-identity.md#the-deployment-admission-principal-from-a-file).
+
+## Deployment pipeline availability
+
+Deployment pipelines are available with IAM [v2.9.0](docs/releases/v2.9.0.md)
+and the matching platform components. Native agents need a compatible
+execution catalogue and registered capabilities. Activate native execution
+explicitly after upgrading the components.
+
+The built-in Default applies directly. On a native agent that announces
+`state.guard.v1`, `default@2` can hold an unexpectedly empty state for an
+authorized decision. Other native agents use `default@1`. Job Runners keep
+their existing deployment path. A Plan is an explicit action or part of the
+selected pipeline. Publishing
+a pipeline leaves existing policy in place until an authorized operator
+selects the version or updates deployment policy.
 
 ## Requirements
 
@@ -176,14 +194,18 @@ replicas and the matching Console before using runtime policy changes.
 
 The optional browser qualification entry is
 `TestInstallationSettingsConsoleWithRealDataPlaneAndIAM`. It launches a real
-Data Plane peer with the actual IAM authorizer and isolated PostgreSQL schemas,
-then drives the actual Console settings components in Chromium. Build its assets
+Data Plane and Core peers with the actual IAM authorizer and isolated PostgreSQL
+schemas, then drives the actual Console settings components in Chromium. Build its assets
 with Console's `apps/main/scripts/platform-settings-live_test.mjs --build <dir>`.
 Supply `PLATFORM_SETTINGS_BROWSER_DRIVER`, `PLATFORM_SETTINGS_BROWSER_ASSETS`,
-`PLATFORM_SETTINGS_DP_SOURCE`, `DATABASE_URL` and
+`PLATFORM_SETTINGS_DP_SOURCE`, `PLATFORM_SETTINGS_CP_SOURCE`, `DATABASE_URL` and
 `MODEL_TEST_DB_CONNECTION_STRING`, then run that integration-tag test. Only the
 disposable browser context trusts the local fixture certificate; the peer uses
 a test-specific CA pool. No authentication or settings APIs are mocked.
+
+For the Console's `cost-settings-live_test.mjs` driver, use a disposable Vault
+with Transit enabled and set `COST_POLICY_TEST_VAULT_ADDR` and
+`COST_POLICY_TEST_VAULT_TOKEN` for the Data Plane peer.
 
 ## PostgreSQL transport security
 
@@ -195,3 +217,18 @@ Use `verify-full` and `PGSSLROOTCERT` for certificate and hostname verification.
 Invalid modes fail during database initialization, before the API starts.
 These are startup settings, so restart the component after changing them.
 See the [database TLS guide](https://docs.stellwerk.dev/platform-orchestrator/docs/configure/database-tls/) for Helm examples and certificate handling.
+
+## Rerunning a public candidate release
+
+Use **Re-run all jobs** on the same approved workflow run with the same signed candidate tag and
+candidate commit. IAM builds, reproduces, scans, and reinspects the local image before its workflow
+reserves a GitHub draft. A new reservation records the release ID from GitHub's create response in a
+keyless-signed receipt artifact before OCI copy.
+
+A rerun can continue with an unchanged empty draft only when its verified receipt belongs to the same
+run and every earlier attempt explicitly skipped OCI copy. The registry must also report the candidate
+tag absent. A lost or expired receipt, an uncertain create, an altered or deleted draft, or any previous
+attempt at OCI copy requires operator reconciliation. The workflow preserves both the GitHub draft and
+registry contents in these cases. GitHub Actions concurrency coordinates participating workflow runs.
+The GitHub release and registry APIs cannot exclude an external writer between their independent checks
+and writes.

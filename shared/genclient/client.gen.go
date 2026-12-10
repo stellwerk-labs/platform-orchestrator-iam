@@ -977,7 +977,7 @@ type ServiceUserCreateBody struct {
 	// Example: 30
 	ExpiryInDays int `json:"expiry_in_days"`
 
-	// Roles The initial set of roles to assign to this service user. These can be modified later.
+	// Roles Omitting roles assigns the organization's Admin role. An empty array assigns no roles. An explicit list assigns the listed roles and scopes. Specify only the roles the service user needs.
 	//
 	// Example: [{"id":"01234567-89ab-cdef-0123-456789abcdef"}]
 	Roles *[]ServiceUserRole `json:"roles,omitempty"`
@@ -2052,7 +2052,7 @@ type ClientInterface interface {
 
 	// DeletePlatformPrincipal Delete a platform principal (v1alpha).
 	//
-	// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute.
+	// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute. The deployment admission principal returns 409 while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 	//
 	// Corresponds with DELETE /platform-principals/{principalId} (the `DeletePlatformPrincipal` operationId).
 	DeletePlatformPrincipal(ctx context.Context, principalId PlatformPrincipalIdPathParam, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2066,7 +2066,7 @@ type ClientInterface interface {
 
 	// RegeneratePlatformPrincipalWithBody Replace the static token of a platform principal (v1alpha).
 	//
-	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2075,7 +2075,7 @@ type ClientInterface interface {
 
 	// RegeneratePlatformPrincipal Replace the static token of a platform principal (v1alpha).
 	//
-	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3274,7 +3274,7 @@ func (c *Client) CreatePlatformPrincipal(ctx context.Context, body CreatePlatfor
 
 // DeletePlatformPrincipal Delete a platform principal (v1alpha).
 //
-// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute.
+// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute. The deployment admission principal returns 409 while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 //
 // Corresponds with DELETE /platform-principals/{principalId} (the `DeletePlatformPrincipal` operationId).
 func (c *Client) DeletePlatformPrincipal(ctx context.Context, principalId PlatformPrincipalIdPathParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -3308,7 +3308,7 @@ func (c *Client) GetPlatformPrincipal(ctx context.Context, principalId PlatformP
 
 // RegeneratePlatformPrincipalWithBody Replace the static token of a platform principal (v1alpha).
 //
-// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3327,7 +3327,7 @@ func (c *Client) RegeneratePlatformPrincipalWithBody(ctx context.Context, princi
 
 // RegeneratePlatformPrincipal Replace the static token of a platform principal (v1alpha).
 //
-// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -7171,7 +7171,7 @@ type ClientWithResponsesInterface interface {
 
 	// DeletePlatformPrincipalWithResponse Delete a platform principal (v1alpha).
 	//
-	// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute.
+	// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute. The deployment admission principal returns 409 while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -7189,7 +7189,7 @@ type ClientWithResponsesInterface interface {
 
 	// RegeneratePlatformPrincipalWithBodyWithResponse Replace the static token of a platform principal (v1alpha).
 	//
-	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -7198,7 +7198,7 @@ type ClientWithResponsesInterface interface {
 
 	// RegeneratePlatformPrincipalWithResponse Replace the static token of a platform principal (v1alpha).
 	//
-	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+	// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -9786,6 +9786,8 @@ type DeletePlatformPrincipalResponse struct {
 	JSON403 *N403Forbidden
 	// JSON404 the response for an HTTP 404 `application/json` response
 	JSON404 *N404NotFound
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *N409Conflict
 }
 
 // GetJSON403 returns the response for an HTTP 403 `application/json` response
@@ -9796,6 +9798,11 @@ func (r DeletePlatformPrincipalResponse) GetJSON403() *N403Forbidden {
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
 func (r DeletePlatformPrincipalResponse) GetJSON404() *N404NotFound {
 	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DeletePlatformPrincipalResponse) GetJSON409() *N409Conflict {
+	return r.JSON409
 }
 
 // GetBody returns the raw response body bytes
@@ -11262,7 +11269,7 @@ func (c *ClientWithResponses) CreatePlatformPrincipalWithResponse(ctx context.Co
 
 // DeletePlatformPrincipalWithResponse Delete a platform principal (v1alpha).
 //
-// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute.
+// Requires the platform-level permission plugin_workload_binding_write. Deletes the principal together with its workload binding and every token issued for it. Due to internal caching, a static token may keep authenticating for up to a minute. The deployment admission principal returns 409 while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11292,7 +11299,7 @@ func (c *ClientWithResponses) GetPlatformPrincipalWithResponse(ctx context.Conte
 
 // RegeneratePlatformPrincipalWithBodyWithResponse Replace the static token of a platform principal (v1alpha).
 //
-// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -11307,7 +11314,7 @@ func (c *ClientWithResponses) RegeneratePlatformPrincipalWithBodyWithResponse(ct
 
 // RegeneratePlatformPrincipalWithResponse Replace the static token of a platform principal (v1alpha).
 //
-// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409.
+// Requires the platform-level permission plugin_workload_binding_write, held by a user or IAM's internal system identity. The previous token stops authenticating; due to internal caching this may take up to a minute. A plugin workload principal has no static token and returns 409, and so does the deployment admission principal while IAM provisions it from DEPLOYMENT_ADMISSION_TOKEN_FILE.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -13320,6 +13327,13 @@ func ParseDeletePlatformPrincipalResponse(rsp *http.Response) (*DeletePlatformPr
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest N409Conflict
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 

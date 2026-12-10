@@ -49,6 +49,8 @@ import (
 const (
 	runtimeMetricsInterval = 5 * time.Second
 	samplingRatio          = 1
+	// deploymentAdmissionProvisioningTimeout bounds provisioning at start.
+	deploymentAdmissionProvisioningTimeout = 30 * time.Second
 )
 
 var buildInfo *debug.BuildInfo
@@ -335,6 +337,18 @@ func runEchoServer(cfg *config.Configuration, deps *sharedDependencies) Runnable
 		h := sha256.Sum256([]byte(cfg.SuperUserToken))
 		server.SuperUserTokenHash = h[:]
 		zap.L().Info("Super user token configured")
+	}
+	if cfg.DeploymentAdmissionTokenFile != "" {
+		// Bounded, so a lock held elsewhere stops start-up with an error
+		// instead of hanging it.
+		ctx, cancel := context.WithTimeout(context.Background(), deploymentAdmissionProvisioningTimeout)
+		err := api.ProvisionDeploymentAdmissionPrincipal(ctx, deps.DB, zap.L(), cfg.DeploymentAdmissionTokenFile)
+		cancel()
+		if err != nil {
+			zap.L().Fatal("failed to provision the deployment admission principal",
+				zap.Duration("timeout", deploymentAdmissionProvisioningTimeout), zap.Error(err))
+		}
+		server.DeploymentAdmissionProvisioned = true
 	}
 
 	// Create Echo server

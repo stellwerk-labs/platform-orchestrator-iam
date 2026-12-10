@@ -68,6 +68,11 @@ type Server struct {
 	PlatformPermissionHolders map[string][]uuid.UUID
 
 	SuperUserTokenHash []byte
+
+	// DeploymentAdmissionProvisioned marks that IAM provisioned
+	// model.DeploymentAdmissionPrincipalID from DEPLOYMENT_ADMISSION_TOKEN_FILE
+	// at start, so the API must not regenerate or delete it.
+	DeploymentAdmissionProvisioned bool
 }
 
 type PluginCapabilityRegistry interface {
