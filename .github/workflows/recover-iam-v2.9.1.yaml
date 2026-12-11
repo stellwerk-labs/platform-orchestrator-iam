@@ -1,0 +1,74 @@
+name: Complete original IAM v2.9.1 authentication
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: iam-v2.9.1-original-recovery
+  cancel-in-progress: false
+
+jobs:
+  authenticate-original:
+    if: github.repository == 'stellwerk-labs/platform-orchestrator-iam' && github.actor_id == '17740199' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Checkout the approved recovery caller
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Set up the existing release toolchain
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.26.12"
+          cache: false
+
+      - name: Install existing checksum-pinned release tools
+        run: |
+          bash scripts/install-release-tools.sh "$RUNNER_TEMP/release-tools"
+          bash scripts/install-oras.sh "$RUNNER_TEMP/release-tools"
+          echo "$RUNNER_TEMP/release-tools" >> "$GITHUB_PATH"
+
+      - name: Set up the fixed Cosign compiler
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: "1.27.5"
+          cache: false
+
+      - name: Reproduce the scanned Cosign executable
+        run: |
+          bash scripts/install-iam-recovery-cosign.sh "$RUNNER_TEMP/iam-recovery-cosign"
+          echo "COSIGN_RECOVERY_BINARY=$RUNNER_TEMP/iam-recovery-cosign/cosign" >> "$GITHUB_ENV"
+
+      - name: Bind and verify the original producer before authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/recover-iam-v2.9.1.sh prepare "$RUNNER_TEMP/iam-original"
+
+      - name: Log in to the original image repository
+        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.0.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Complete only missing image authentication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/recover-iam-v2.9.1.sh complete "$RUNNER_TEMP/iam-original"
+
+      - name: Retain the distinct recovery witness
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: iam-v2.9.1-original-recovery-${{ github.run_id }}-1
+          path: ${{ runner.temp }}/iam-original/recovery-proof/
+          if-no-files-found: error
