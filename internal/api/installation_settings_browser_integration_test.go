@@ -92,7 +92,7 @@ func TestInstallationSettingsConsoleWithRealDataPlaneAndIAM(t *testing.T) {
 	defer cancel()
 	peer := exec.CommandContext(ctx, "go", "test", "-v", "-tags", "integration", "./internal/api", "-run", "^TestInstallationSettingsPeer$", "-count=1") // #nosec G204 -- explicit local integration-test source checkout.
 	peer.Dir = dp
-	peer.Env = append(os.Environ(), "GOTOOLCHAIN=go1.26.11", "PLATFORM_SETTINGS_PEER_READY="+ready, "PLATFORM_SETTINGS_CA_FILE="+ca, "PLATFORM_SETTINGS_IAM_URL="+server.URL)
+	peer.Env = append(os.Environ(), "GOTOOLCHAIN=go1.26.12", "PLATFORM_SETTINGS_PEER_READY="+ready, "PLATFORM_SETTINGS_CA_FILE="+ca, "PLATFORM_SETTINGS_IAM_URL="+server.URL)
 	log, err := os.Create(filepath.Join(directory, "peer.log"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, log.Close()) }()
@@ -121,7 +121,7 @@ func TestInstallationSettingsConsoleWithRealDataPlaneAndIAM(t *testing.T) {
 	cpReady := filepath.Join(directory, "cp-ready")
 	cp := exec.CommandContext(ctx, "go", "test", "-v", "-tags", "integration", "./internal/api", "-run", "^TestMaintenanceBrowserPeer$", "-count=1")
 	cp.Dir = cpSource
-	cp.Env = append(os.Environ(), "GOTOOLCHAIN=go1.26.11", "PLATFORM_SETTINGS_CP_READY="+cpReady, "PLATFORM_SETTINGS_CA_FILE="+ca, "PLATFORM_SETTINGS_IAM_URL="+server.URL, "PLATFORM_SETTINGS_DP_URL="+string(rawPeer))
+	cp.Env = append(os.Environ(), "GOTOOLCHAIN=go1.26.12", "PLATFORM_SETTINGS_CP_READY="+cpReady, "PLATFORM_SETTINGS_CA_FILE="+ca, "PLATFORM_SETTINGS_IAM_URL="+server.URL, "PLATFORM_SETTINGS_DP_URL="+string(rawPeer))
 	cpLog, err := os.Create(filepath.Join(directory, "cp.log"))
 	require.NoError(t, err)
 	defer cpLog.Close() //nolint:errcheck
