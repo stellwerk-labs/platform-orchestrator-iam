@@ -11,7 +11,8 @@ repo=stellwerk-labs/platform-orchestrator-iam
 image=ghcr.io/$repo
 tag=v2.9.1
 source_sha=3beafe7d164ab7bec70e36097574052bb95254fb
-recovery_parent=7581792fd387aa24157e85b77a1db5faec6b4459
+recovery_parent=3059a38db76f68de56ece880e47ae9111fcb01b3
+recovery_predecessor=7581792fd387aa24157e85b77a1db5faec6b4459
 index=sha256:f3b084890cc7685441e18fe5954a8323082492ba6fa9342f6ef6a875c1209854
 amd=sha256:9391f1698db3c72df6ff41b6eb0468d9363375e2c5ad6dc92eba48e0c20bcfed
 arm=sha256:64e5569ccd9d1cd5d85a955283eabb68c595db06b774cb16bd07b71df4c97f5c
@@ -50,10 +51,10 @@ require_caller() {
   [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" &&
         "$(git -C "$root" rev-parse 'HEAD^')" == "$recovery_parent" &&
         "$(git -C "$root" rev-parse HEAD)" == "$GITHUB_SHA" ]]
-  # Read the fixed parent commit object directly. A depth-2 checkout contains
-  # it and its parent header even when the original commit object is shallow.
+  # The depth-2 checkout contains the exact previous recovery Main and its
+  # raw parent header. Original producer identity is verified separately.
   test "$(git -C "$root" cat-file commit "$recovery_parent" |
-    awk '/^$/{header=0} /^parent / && header {print $2} BEGIN {header=1}')" = "$source_sha"
+    awk '/^$/{header=0} /^parent / && header {print $2} BEGIN {header=1}')" = "$recovery_predecessor"
   github_read "current recovery run" "repos/$repo/actions/runs/$GITHUB_RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '
     .event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha and .run_attempt == 1
     and .actor.id == 17740199 and .path == ".github/workflows/recover-iam-v2.9.1.yaml"
@@ -112,8 +113,8 @@ cosign_with_config() {
   local binary="${COSIGN_RECOVERY_BINARY:?verified replacement signer required}" expected
   [[ "$binary" == /* && -f "$binary" && ! -L "$binary" ]]
   case "$(uname -s)/$(uname -m)" in
-    Linux/x86_64) expected=a6867bd90e775390cd5a102472b72b9b37f035f6454ed6ff00518651ee5583e4 ;;
-    Linux/aarch64) expected=d20ccedce858453f9ed8093c8e9fa8537f213306e4f68d96911682736d4180b2 ;;
+    Linux/x86_64) expected=91bc93582bdcb9f1942ee56f2bc779f85f2490edd6ad00c1e4aec333b3a83664 ;;
+    Linux/aarch64) expected=c4a8cc171145712f7efea5e49c989950c075c65d588970dd6adeb47d395f1026 ;;
     *) exit 1 ;;
   esac
   checksum "$expected" "$binary"
