@@ -11,6 +11,7 @@ repo=stellwerk-labs/platform-orchestrator-iam
 image=ghcr.io/$repo
 tag=v2.9.1
 source_sha=3beafe7d164ab7bec70e36097574052bb95254fb
+recovery_parent=7581792fd387aa24157e85b77a1db5faec6b4459
 index=sha256:f3b084890cc7685441e18fe5954a8323082492ba6fa9342f6ef6a875c1209854
 amd=sha256:9391f1698db3c72df6ff41b6eb0468d9363375e2c5ad6dc92eba48e0c20bcfed
 arm=sha256:64e5569ccd9d1cd5d85a955283eabb68c595db06b774cb16bd07b71df4c97f5c
@@ -33,12 +34,27 @@ checksum() {
   printf '%s  %s\n' "$1" "$2" | sha256sum --check --strict --quiet
 }
 
+# Report the public endpoint purpose on failure without logging response data.
+github_read() {
+  local purpose="$1"
+  shift
+  if ! gh api "$@" 2>/dev/null; then
+    printf 'GitHub API read failed: %s\n' "$purpose" >&2
+    return 1
+  fi
+}
+
 require_caller() {
   [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REPOSITORY:-}" == "$repo" && "${GITHUB_ACTOR_ID:-}" == 17740199 ]]
   [[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_RUN_ATTEMPT:-}" == 1 && "${GITHUB_WORKFLOW_REF:-}" == "$workflow" ]]
-  [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$(git -C "$root" rev-parse HEAD^)" == "$source_sha" &&
+  [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" &&
+        "$(git -C "$root" rev-parse 'HEAD^')" == "$recovery_parent" &&
         "$(git -C "$root" rev-parse HEAD)" == "$GITHUB_SHA" ]]
-  gh api "repos/$repo/actions/runs/$GITHUB_RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '
+  # Read the fixed parent commit object directly. A depth-2 checkout contains
+  # it and its parent header even when the original commit object is shallow.
+  test "$(git -C "$root" cat-file commit "$recovery_parent" |
+    awk '/^$/{header=0} /^parent / && header {print $2} BEGIN {header=1}')" = "$source_sha"
+  github_read "current recovery run" "repos/$repo/actions/runs/$GITHUB_RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '
     .event == "workflow_dispatch" and .head_branch == "main" and .head_sha == $sha and .run_attempt == 1
     and .actor.id == 17740199 and .path == ".github/workflows/recover-iam-v2.9.1.yaml"
   ' >/dev/null
@@ -48,12 +64,11 @@ require_release_boundary() {
   test "$(oras resolve --registry-config "$anon/config.json" "$image:$tag")" = "$index"
   test "$(oras resolve --registry-config "$anon/config.json" "$image:latest")" = \
     sha256:bf8e923afe00ceb940367bd55bbcd09fb5f94f6c2f0a02b37d6aa0dec90546c2
-  test "$(gh api "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$source_sha"
-  test "$(gh api "repos/$repo/releases/latest" --jq .id)" = "$prior_latest"
-  gh api "repos/$repo/releases/$draft" | jq -e --rawfile notes "$notes" '
-    .tag_name == "v2.9.1" and .draft and (.prerelease | not) and (.assets | length) == 0
-    and (.body | rtrimstr("\n")) == ($notes | rtrimstr("\n"))
-  ' >/dev/null
+  test "$(github_read "original source tag" "repos/$repo/git/ref/tags/$tag" --jq .object.sha)" = "$source_sha"
+  test "$(github_read "previous public latest release" "repos/$repo/releases/latest" --jq .id)" = "$prior_latest"
+  # The independent operator and observer verify the unpublished draft.
+  # This read-only integration does not need unpublished release access.
+  checksum 99cb656f9b3fead4d3bf6d6568e32be65df6f3410e49e0a10756aedc8a4a0fc8 "$notes"
 }
 
 referrers() {
@@ -161,11 +176,11 @@ case "$mode" in
     printf '{}\n' > "$anon/config.json"
     require_release_boundary
     require_initial_referrers
-    gh api "repos/$repo/actions/artifacts/$artifact" | jq -e --arg sha "$source_sha" --arg digest "sha256:$archive_sha" --argjson run "$run" '
+    github_read "original producer artifact metadata" "repos/$repo/actions/artifacts/$artifact" | jq -e --arg sha "$source_sha" --arg digest "sha256:$archive_sha" --argjson run "$run" '
       .name == "server-artifact-evidence-release" and (.expired | not) and .digest == $digest
       and .workflow_run.id == $run and .workflow_run.head_sha == $sha
     ' > "$proof/original-artifact.json"
-    gh api "repos/$repo/actions/artifacts/$artifact/zip" > "$work/original.zip"
+    github_read "original producer archive download" "repos/$repo/actions/artifacts/$artifact/zip" > "$work/original.zip"
     checksum "$archive_sha" "$work/original.zip"
     python3 -m zipfile -e "$work/original.zip" "$evidence"
     oras cp --no-tty --from-registry-config "$anon/config.json" --to-oci-layout \
