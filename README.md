@@ -21,7 +21,7 @@ file (`DEPLOYMENT_ADMISSION_TOKEN_FILE`); see
 
 ## Deployment pipeline availability
 
-Deployment pipelines are available with IAM [v2.9.0](docs/releases/v2.9.0.md)
+Deployment pipelines are available with IAM [v2.9.1](docs/releases/v2.9.1.md)
 and the matching platform components. Native agents need a compatible
 execution catalogue and registered capabilities. Activate native execution
 explicitly after upgrading the components.
